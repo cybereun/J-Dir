@@ -52,7 +52,15 @@ import { PreviewPanel } from "./components/PreviewPanel";
 import { emit, listen } from "@tauri-apps/api/event";
 import { apiClosePreviewWindow, apiFocusMainWindow, apiModifierKeys, apiOpenPreviewWindow } from "./services/tauriApi";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { dragIncludesDestination, dropModeForPaths } from "./utils/dragDrop";
+import {
+  dragIncludesDestination,
+  getDragStyle,
+  isOwnDrag,
+  resolveDropMode,
+  setDragStyle,
+  updateDragHint,
+  type DragStyle,
+} from "./utils/dragDrop";
 import { PREVIEW_EVENTS, PREVIEW_MODE_KEY, loadWinRect } from "./utils/previewWindow";
 import { GlobalFooter } from "./components/GlobalFooter";
 import { JobPanel } from "./components/JobPanel";
@@ -260,6 +268,7 @@ export const App: React.FC = () => {
   const [previewEnabled, setPreviewEnabled] = useState<boolean>(initialSession?.previewEnabled ?? false);
   const [useColorStart, setUseColorStart] = useState<boolean>(initialSession?.useColorStart ?? true);
   const [showHidden, setShowHidden] = useState<boolean>(initialSession?.showHidden ?? true);
+  const [dragStyle, setDragStyleState] = useState<DragStyle>(getDragStyle);
   const [confirmTrash, setConfirmTrash] = useState<boolean>(initialSession?.confirmTrash ?? true);
   const [zoomPct, setZoomPct] = useState<number>(initialSession?.zoomPct ?? 100);
   const [magnifierActive, setMagnifierActive] = useState<boolean>(false);
@@ -1586,6 +1595,7 @@ export const App: React.FC = () => {
           }
           const target = targetAt(p.position.x, p.position.y);
           if (p.type === "enter" || p.type === "over") {
+            updateDragHint(target?.dataset.dropPath ?? null);
             if (target !== hovered) {
               clearHover();
               if (target) {
@@ -1606,9 +1616,14 @@ export const App: React.FC = () => {
             notifyRef.current("폴더를 자기 자신 또는 하위 폴더로 옮길 수 없습니다.", true);
             return;
           }
+          const own = isOwnDrag(p.paths);
           void apiModifierKeys()
             .catch(() => ({ ctrl: false, shift: false, alt: false }))
-            .then((keys) => handleDropToPathRef.current(dest, p.paths, dropModeForPaths(keys, p.paths, dest)));
+            .then((keys) => {
+              // null: dropped back into the folder the items are already in, which does nothing.
+              const mode = resolveDropMode(keys, p.paths, dest, own);
+              if (mode) handleDropToPathRef.current(dest, p.paths, mode);
+            });
         })
         .then((fn) => (disposed ? fn() : (off = fn)))
         .catch(() => undefined);
@@ -1728,6 +1743,17 @@ export const App: React.FC = () => {
         onToggleColorStart={() => setUseColorStart((v) => !v)}
         showHidden={showHidden}
         onToggleShowHidden={() => setShowHidden((v) => !v)}
+        dragStyle={dragStyle}
+        onToggleDragStyle={() => {
+          const next: DragStyle = dragStyle === "explorer" ? "copy" : "explorer";
+          setDragStyle(next);
+          setDragStyleState(next);
+          notify(
+            next === "explorer"
+              ? "드래그: 탐색기 방식 (같은 드라이브는 이동, 다른 드라이브는 복사 · Ctrl 복사 · Shift 이동)"
+              : "드래그: 항상 복사 (Shift를 누르면 이동)"
+          );
+        }}
         zoomPct={zoomPct}
         onChangeZoom={setZoomPct}
         magnifierActive={magnifierActive}

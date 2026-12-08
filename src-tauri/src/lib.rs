@@ -313,24 +313,34 @@ fn cmd_start_drag(window: tauri::Window, paths: Vec<String>, allow_move: bool) -
     }
     // A panic here would take the whole app down (this runs inside the window message loop), so any
     // failure while building the shell data object is turned into an ordinary error instead.
+    drag::OWN_WINDOW_DROP_HINT.store(0, std::sync::atomic::Ordering::Relaxed);
     let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         drag::start_drag(
             &window,
             drag::DragItem::Files(files),
             drag::Image::Raw(DRAG_ICON.to_vec()),
             |_result, _cursor| {},
-            // A plain drag copies; starting it with Shift held also allows moving (Explorer then
-            // decides copy/move for outside targets, J-Dir's own panes follow Shift at drop time).
+            // With moving allowed, the target decides like Explorer does (same drive moves); J-Dir's
+            // own panes work out copy/move themselves at drop time.
             drag::Options {
                 mode: if allow_move { drag::DragMode::CopyMove } else { drag::DragMode::Copy },
                 ..Default::default()
             },
         )
     }));
+    drag::OWN_WINDOW_DROP_HINT.store(0, std::sync::atomic::Ordering::Relaxed);
     match started {
         Ok(result) => result.map_err(|e| format!("파일 끌기 실패: {}", e)),
         Err(_) => Err("파일 끌기를 시작하지 못했습니다. (셸이 이 경로를 처리하지 못했습니다)".to_string()),
     }
+}
+
+/// Updated by the frontend while J-Dir's own drag moves over its window, so the drag cursor shows what
+/// the drop will do there (see `drag::OWN_WINDOW_DROP_HINT`). Async so it runs off the main thread,
+/// which is busy inside the drag loop.
+#[tauri::command(async)]
+fn cmd_drag_hint(hint: u8) {
+    drag::OWN_WINDOW_DROP_HINT.store(hint, std::sync::atomic::Ordering::Relaxed);
 }
 
 const PREVIEW_WINDOW: &str = "preview";
@@ -556,6 +566,7 @@ pub fn run() {
             cmd_index_search,
             cmd_focus_main_window,
             cmd_start_drag,
+            cmd_drag_hint,
             cmd_modifier_keys,
             cmd_open_preview_window,
             cmd_close_preview_window,

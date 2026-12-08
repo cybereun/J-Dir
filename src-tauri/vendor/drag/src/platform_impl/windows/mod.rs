@@ -80,9 +80,9 @@ impl IDropSource_Impl for DropSource {
     }
 
     fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
-        // J-Dir addition: the webview's drop target always answers "copy", so while Shift (move) is
-        // held over our own window we draw the plain "move" cursor ourselves (no "+").
-        if unsafe { show_move_cursor_over_own_window() } {
+        // J-Dir addition: the webview's drop target always answers "copy", so over our own window we
+        // draw the cursor for what the drop will really do: "move" (no "+") or "none".
+        if unsafe { set_cursor_over_own_window() } {
             return S_OK;
         }
         DRAGDROP_S_USEDEFAULTCURSORS
@@ -90,17 +90,29 @@ impl IDropSource_Impl for DropSource {
 }
 
 /// Returns true when it set the cursor itself.
-unsafe fn show_move_cursor_over_own_window() -> bool {
+unsafe fn set_cursor_over_own_window() -> bool {
+    use std::sync::atomic::Ordering;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetAncestor, GetWindowThreadProcessId, LoadCursorW, SetCursor, WindowFromPoint, GA_ROOT,
     };
 
-    if (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16) & 0x8000 == 0 {
+    let down = |vk: u16| (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0;
+    let (ctrl, shift) = (down(VK_CONTROL.0), down(VK_SHIFT.0));
+    // ole32.dll carries the system drag cursors: 1 = none, 2 = move, 3 = copy, 4 = link.
+    // `None` keeps the default cursor, which is "copy" here.
+    let cursor_id: Option<usize> = match crate::OWN_WINDOW_DROP_HINT.load(Ordering::Relaxed) {
+        1 => shift.then_some(2),
+        2 => (!ctrl).then_some(2),
+        3 => Some(1),
+        4 => (!ctrl).then_some(1),
+        _ => shift.then_some(2),
+    };
+    let Some(cursor_id) = cursor_id else {
         return false;
-    }
+    };
     let mut pt = POINT { x: 0, y: 0 };
     if GetCursorPos(&mut pt).is_err() {
         return false;
@@ -115,11 +127,10 @@ unsafe fn show_move_cursor_over_own_window() -> bool {
     if pid != GetCurrentProcessId() {
         return false;
     }
-    // ole32.dll carries the system drag cursors: 1 = none, 2 = move, 3 = copy, 4 = link.
     let Ok(ole32) = GetModuleHandleW(w!("ole32.dll")) else {
         return false;
     };
-    match LoadCursorW(windows::Win32::Foundation::HINSTANCE(ole32.0), PCWSTR(2usize as *const u16)) {
+    match LoadCursorW(windows::Win32::Foundation::HINSTANCE(ole32.0), PCWSTR(cursor_id as *const u16)) {
         Ok(cursor) => {
             SetCursor(cursor);
             true

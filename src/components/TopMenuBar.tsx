@@ -10,6 +10,7 @@ import {
   FolderTree,
   Grid2x2,
   Moon,
+  MousePointer2,
   Palette,
   RotateCcw,
   Rows2,
@@ -22,6 +23,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { LayoutMode } from "../types/jdir";
+import type { DragStyle } from "../utils/dragDrop";
 import { JDirBrand3DIcon } from "./GraphicIcons";
 
 interface TopMenuBarProps {
@@ -36,6 +38,8 @@ interface TopMenuBarProps {
   onToggleColorStart: () => void;
   showHidden: boolean;
   onToggleShowHidden: () => void;
+  dragStyle: DragStyle;
+  onToggleDragStyle: () => void;
   zoomPct: number;
   onChangeZoom: (pct: number) => void;
   magnifierActive: boolean;
@@ -78,6 +82,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onToggleColorStart,
   showHidden,
   onToggleShowHidden,
+  dragStyle,
+  onToggleDragStyle,
   zoomPct,
   onChangeZoom,
   magnifierActive,
@@ -224,6 +230,20 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           >
             {showHidden ? <Eye size={13} /> : <EyeOff size={13} />}
             <span>숨김항목</span>
+          </button>
+
+          <button
+            type="button"
+            className={`toggle-pill ${dragStyle === "explorer" ? "active" : ""}`}
+            onClick={onToggleDragStyle}
+            title={
+              dragStyle === "explorer"
+                ? "드래그 기본 동작: 탐색기 방식 — 같은 드라이브는 이동, 다른 드라이브는 복사 (Ctrl 복사 · Shift 이동). 클릭하면 '항상 복사'로 바뀝니다."
+                : "드래그 기본 동작: 항상 복사 (Shift 이동). 클릭하면 '탐색기 방식'으로 바뀝니다."
+            }
+          >
+            <MousePointer2 size={13} />
+            <span>{dragStyle === "explorer" ? "드래그: 탐색기식" : "드래그: 항상 복사"}</span>
           </button>
 
           <div className="zoom-control-pill" title="화면 배율 및 돋보기(Lupe)">

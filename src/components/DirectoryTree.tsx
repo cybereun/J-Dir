@@ -65,7 +65,7 @@ function makeTreeDropProps(
       if (!onDropItems || !isJdirDrag(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      e.dataTransfer.dropEffect = dropModeFor(e, destPath);
+      e.dataTransfer.dropEffect = dropModeFor(e, destPath) ?? "none";
       setDragOver(true);
     },
     onDragLeave: (e: React.DragEvent) => {
@@ -78,10 +78,11 @@ function makeTreeDropProps(
       e.stopPropagation();
       setDragOver(false);
       const data = readDrag(e);
+      const mode = dropModeFor(e, destPath);
       endDrag();
-      if (!data) return;
+      if (!data || !mode) return;
       if (dragIncludesDestination(data.paths, destPath)) return;
-      onDropItems(destPath, data.paths, dropModeFor(e, destPath));
+      onDropItems(destPath, data.paths, mode);
       afterDrop?.();
     },
   };

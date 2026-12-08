@@ -1,16 +1,48 @@
 import type React from "react";
-import { getDriveRoot } from "./colorFilter";
-import { apiStartNativeDrag, isTauriRuntimeAvailable } from "../services/tauriApi";
+import { apiDragHint, apiStartNativeDrag, isTauriRuntimeAvailable } from "../services/tauriApi";
 
 export const DND_MIME = "application/x-jdir-items";
 
 export type DropMode = "copy" | "move";
+
+/**
+ * What a plain drag (no Ctrl/Shift) does:
+ * - "explorer": like Windows Explorer — same drive moves, another drive copies.
+ * - "copy": always copies (Shift still moves).
+ */
+export type DragStyle = "explorer" | "copy";
+
+const DRAG_STYLE_KEY = "jdir.dragStyle";
+
+let dragStyle: DragStyle = (() => {
+  try {
+    return localStorage.getItem(DRAG_STYLE_KEY) === "copy" ? "copy" : "explorer";
+  } catch {
+    return "explorer";
+  }
+})();
+
+export function getDragStyle(): DragStyle {
+  return dragStyle;
+}
+
+export function setDragStyle(style: DragStyle): void {
+  dragStyle = style;
+  try {
+    localStorage.setItem(DRAG_STYLE_KEY, style);
+  } catch {
+    // ignore
+  }
+}
 
 // dataTransfer contents are unreadable during dragover, so remember what is being dragged.
 // Native (OS) drags carry real files instead of our custom payload, so drops back onto J-Dir's own
 // panes are recognised through this remembered state as well.
 let currentDragPaths: string[] = [];
 let currentDragSourcePane = 0;
+// The OS drop event can arrive just after the native drag call has returned, so the last own drag
+// is kept for a moment to tell J-Dir's drags apart from files dragged in from other programs.
+let lastOwnDrag: { paths: string[]; endedAt: number } = { paths: [], endedAt: 0 };
 
 type DragLike = Pick<React.DragEvent, "dataTransfer">;
 
@@ -26,7 +58,7 @@ export function beginNativeDrag(sourcePaneIndex: number, paths: string[], allowM
 export function beginDrag(e: React.DragEvent, sourcePaneIndex: number, paths: string[]): void {
   if (isTauriRuntimeAvailable()) {
     e.preventDefault();
-    beginNativeDrag(sourcePaneIndex, paths, e.shiftKey);
+    beginNativeDrag(sourcePaneIndex, paths, dragStyle === "explorer" || e.shiftKey);
     return;
   }
   currentDragPaths = paths;
@@ -36,13 +68,16 @@ export function beginDrag(e: React.DragEvent, sourcePaneIndex: number, paths: st
   e.dataTransfer.effectAllowed = "copyMove";
 }
 
+/** Pointer travel (CSS px) before a press on an item turns into a drag; smaller wobbles stay a click. */
+const DRAG_THRESHOLD = 6;
+
 /**
- * Holding Shift while pressing the mouse button stops the webview from ever firing `dragstart`
- * (it treats it as "extend selection"), so Shift+drag (move) would never begin. Watch the mouse
- * ourselves and start the OS drag once the pointer has moved a few pixels.
+ * Starts the OS file drag ourselves once the pointer has moved past [`DRAG_THRESHOLD`] with the left
+ * button held. The webview's own `dragstart` fires after a couple of pixels (so a slightly shaky click
+ * became a drag) and never fires at all while Shift is held.
  */
-export function watchShiftDrag(e: React.MouseEvent, sourcePaneIndex: number, paths: string[]): void {
-  if (e.button !== 0 || !e.shiftKey || !isTauriRuntimeAvailable()) return;
+export function watchItemDrag(e: React.MouseEvent, sourcePaneIndex: number, paths: string[]): void {
+  if (e.button !== 0 || !isTauriRuntimeAvailable()) return;
   const startX = e.clientX;
   const startY = e.clientY;
   const cleanup = () => {
@@ -51,16 +86,20 @@ export function watchShiftDrag(e: React.MouseEvent, sourcePaneIndex: number, pat
   };
   const onMove = (ev: MouseEvent) => {
     if ((ev.buttons & 1) === 0) return cleanup();
-    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD) return;
     cleanup();
-    beginNativeDrag(sourcePaneIndex, paths, true);
+    beginNativeDrag(sourcePaneIndex, paths, dragStyle === "explorer" || ev.shiftKey);
   };
   window.addEventListener("mousemove", onMove);
   window.addEventListener("mouseup", cleanup);
 }
 
 export function endDrag(): void {
+  if (currentDragPaths.length > 0) {
+    lastOwnDrag = { paths: currentDragPaths, endedAt: Date.now() };
+  }
   currentDragPaths = [];
+  lastHint = -1;
 }
 
 export function isJdirDrag(e: DragLike): boolean {
@@ -82,7 +121,19 @@ export function readDrag(e: DragLike): { sourcePaneIndex: number; paths: string[
 }
 
 function normalize(p: string): string {
-  return p.replace(/[\\/]+$/, "").toLowerCase();
+  return p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+}
+
+function samePathSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a.map(normalize));
+  return b.every((p) => set.has(normalize(p)));
+}
+
+/** True when the OS reported a drop of files that J-Dir itself is dragging (or just dragged). */
+export function isOwnDrag(paths: string[]): boolean {
+  if (currentDragPaths.length > 0) return samePathSet(currentDragPaths, paths);
+  return Date.now() - lastOwnDrag.endedAt < 3000 && samePathSet(lastOwnDrag.paths, paths);
 }
 
 export function isSameOrInside(candidate: string, ancestor: string): boolean {
@@ -91,28 +142,80 @@ export function isSameOrInside(candidate: string, ancestor: string): boolean {
   return c === a || c.startsWith(a + "\\");
 }
 
+/** `c:` for drive paths, `\\server\share` for network paths. */
+function volumeOf(p: string): string {
+  const n = normalize(p);
+  const drive = n.match(/^([a-z]:)/);
+  if (drive) return drive[1];
+  const unc = n.match(/^(\\\\[^\\]+\\[^\\]+)/);
+  return unc ? unc[1] : n;
+}
+
+function parentOf(p: string): string {
+  const n = normalize(p);
+  const i = n.lastIndexOf("\\");
+  return i < 0 ? n : n.slice(0, i);
+}
+
+/** Every dragged item already lives directly in `destPath` (dropping it back where it came from). */
+export function allAlreadyIn(paths: string[], destPath: string): boolean {
+  const dest = normalize(destPath).replace(/\\$/, "");
+  return paths.length > 0 && paths.every((p) => parentOf(p).replace(/\\$/, "") === dest);
+}
+
+function sameVolume(paths: string[], destPath: string): boolean {
+  const v = volumeOf(destPath);
+  return paths.every((p) => volumeOf(p) === v);
+}
+
 /**
- * Plain drag = copy, Shift = move (Ctrl also copies). The same rule applies wherever the drop lands
- * inside J-Dir, regardless of which drive the files are on.
+ * Explorer's rule for a drop: Ctrl copies, Shift moves, otherwise same drive moves and another drive
+ * copies ([`DragStyle`] "copy" makes the plain case copy). Dropping items back into the folder they
+ * are in does nothing unless Ctrl asks for a copy. Files dragged in from other programs copy unless
+ * Shift is held: J-Dir cannot see whether that program allows its files to be moved.
+ * Returns null when the drop should do nothing.
  */
+export function resolveDropMode(
+  keys: { ctrl: boolean; shift: boolean },
+  paths: string[],
+  destPath: string,
+  ownDrag: boolean
+): DropMode | null {
+  const inPlace = allAlreadyIn(paths, destPath);
+  if (keys.ctrl) return "copy";
+  if (inPlace) return null;
+  if (keys.shift) return "move";
+  if (!ownDrag || dragStyle === "copy") return "copy";
+  return sameVolume(paths, destPath) ? "move" : "copy";
+}
+
+/** [`resolveDropMode`] for an HTML drag event inside J-Dir (browser preview build). */
 export function dropModeFor(
   e: Pick<React.DragEvent, "ctrlKey" | "shiftKey">,
-  _destPath: string
-): DropMode {
-  if (e.ctrlKey) return "copy";
-  return e.shiftKey ? "move" : "copy";
+  destPath: string
+): DropMode | null {
+  return resolveDropMode({ ctrl: e.ctrlKey, shift: e.shiftKey }, currentDragPaths, destPath, true);
 }
 
 export function dragIncludesDestination(paths: string[], destPath: string): boolean {
   return paths.some((p) => isSameOrInside(destPath, p));
 }
 
-/** Same rule as [`dropModeFor`] for drops reported by the OS (modifier keys read at drop time). */
-export function dropModeForPaths(
-  keys: { ctrl: boolean; shift: boolean },
-  _paths: string[],
-  _destPath: string
-): DropMode {
-  if (keys.ctrl) return "copy";
-  return keys.shift ? "move" : "copy";
+/**
+ * Cursor hint for J-Dir's own drag while it is over J-Dir's window (the webview's drop target always
+ * reports "copy", so the drag source draws the cursor itself): 1 = copies, 2 = moves,
+ * 3 = nothing happens there, 4 = same folder (nothing, or a copy with Ctrl). Ctrl/Shift are applied
+ * live on the native side.
+ */
+let lastHint = -1;
+
+export function updateDragHint(destPath: string | null): void {
+  if (currentDragPaths.length === 0) return;
+  let hint: number;
+  if (!destPath || dragIncludesDestination(currentDragPaths, destPath)) hint = 3;
+  else if (allAlreadyIn(currentDragPaths, destPath)) hint = 4;
+  else hint = dragStyle === "explorer" && sameVolume(currentDragPaths, destPath) ? 2 : 1;
+  if (hint === lastHint) return;
+  lastHint = hint;
+  void apiDragHint(hint).catch(() => undefined);
 }

@@ -424,6 +424,11 @@ export async function apiStartNativeDrag(paths: string[], allowMove = false): Pr
   await invoke("cmd_start_drag", { paths, allowMove });
 }
 
+/** Tells the running native drag what cursor to show over J-Dir's own window (see `updateDragHint`). */
+export async function apiDragHint(hint: number): Promise<void> {
+  await invoke("cmd_drag_hint", { hint });
+}
+
 export async function apiModifierKeys(): Promise<{ ctrl: boolean; shift: boolean; alt: boolean }> {
   const [ctrl, shift, alt] = await invoke<[boolean, boolean, boolean]>("cmd_modifier_keys");
   return { ctrl, shift, alt };

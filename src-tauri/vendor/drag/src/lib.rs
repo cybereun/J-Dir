@@ -86,6 +86,12 @@ use std::path::PathBuf;
 mod platform_impl;
 pub use platform_impl::start_drag;
 
+/// J-Dir addition: what dropping at the pointer would do while a drag is over the app's own window,
+/// set by the app as the pointer moves (its webview drop target always answers "copy").
+/// 0 = unknown (Shift shows the move cursor), 1 = copy, 2 = move, 3 = nothing,
+/// 4 = back into the source folder (nothing, or a copy with Ctrl).
+pub static OWN_WINDOW_DROP_HINT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]

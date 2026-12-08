@@ -50,6 +50,7 @@ import {
   apiOpenInTerminal,
   apiOpenItem,
   apiRenameItem,
+  isTauriRuntimeAvailable,
 } from "../services/tauriApi";
 import {
   filterEntries,
@@ -62,7 +63,7 @@ import {
 } from "../utils/colorFilter";
 import {
   beginDrag,
-  watchShiftDrag,
+  watchItemDrag,
   dragIncludesDestination,
   dropModeFor,
   endDrag,
@@ -70,6 +71,8 @@ import {
   readDrag,
 } from "../utils/dragDrop";
 import { DirectoryTree } from "./DirectoryTree";
+import { useMarqueeSelection } from "./useMarqueeSelection";
+import { ExtensionFilterMenu } from "./ExtensionFilterMenu";
 import {
   Drive3DIcon,
   EntryGraphic3DIcon,
@@ -183,6 +186,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
   const [lastClickedIndex, setLastClickedIndex] = useState<number | null>(null);
   const [cursorIndex, setCursorIndex] = useState<number | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const loadSeqRef = useRef(0);
   const renamingRef = useRef<string | null>(null);
   const typeAheadRef = useRef<{ buffer: string; timer: number | null }>({ buffer: "", timer: null });
@@ -352,6 +356,15 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
     return sortEntries(filtered, pane.sortField, pane.sortAsc, pane.folderSizes);
   }, [entries, pane.includeFilter, pane.negativeFilter, pane.sortField, pane.sortAsc, pane.folderSizes]);
 
+  const visiblePaths = useMemo(() => visibleEntries.map((e) => e.path), [visibleEntries]);
+  const marquee = useMarqueeSelection({
+    containerRef: listRef,
+    paths: visiblePaths,
+    selectedPaths: pane.selectedPaths,
+    disabled: renamingPath !== null,
+    onSelect: (paths) => onUpdatePane(pane.index, { selectedPaths: paths }),
+  });
+
   // Drop selections that are no longer visible (filter changed / items removed) so that
   // Delete/Copy never act on items the user cannot see.
   useEffect(() => {
@@ -413,6 +426,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
 
   const handleItemClick = (e: React.MouseEvent, entry: FileEntry, idx: number) => {
     e.stopPropagation();
+    if (marquee.consumeClick()) return;
     onFocusPane(pane.index);
     onSelectForPreview(entry);
     setCursorIndex(idx);
@@ -560,9 +574,16 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
   };
 
   const handleRowMouseDown = (e: React.MouseEvent, entry: FileEntry) => {
+    // In the details view only the name cell drags (like Explorer); the other cells draw a
+    // selection rectangle instead.
+    if (pane.viewMode === "details" && !(e.target as HTMLElement).closest(".cell-name")) return;
     const dragPaths = pane.selectedPaths.includes(entry.path) ? pane.selectedPaths : [entry.path];
-    watchShiftDrag(e, pane.index, dragPaths);
+    watchItemDrag(e, pane.index, dragPaths);
   };
+
+  // Inside the app the OS drag is started by `watchItemDrag`; the webview's own HTML drag is only
+  // used in the browser preview build.
+  const htmlDraggable = !isTauriRuntimeAvailable();
 
   /** Drop-target handlers for a folder path (pane body, folder rows, breadcrumbs, drives, "..") */
   const dropHandlers = (destPath: string, key: string) => ({
@@ -572,7 +593,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
       if (!isJdirDrag(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      e.dataTransfer.dropEffect = dropModeFor(e, destPath);
+      e.dataTransfer.dropEffect = dropModeFor(e, destPath) ?? "none";
       if (dropHover !== key) setDropHover(key);
     },
     onDragLeave: (e: React.DragEvent) => {
@@ -584,14 +605,16 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
       e.stopPropagation();
       setDropHover(null);
       const data = readDrag(e);
+      const mode = dropModeFor(e, destPath);
       endDrag();
       if (!data) return;
       if (dragIncludesDestination(data.paths, destPath)) {
         onNotify("폴더를 자기 자신 또는 하위 폴더로 옮길 수 없습니다.", true);
         return;
       }
+      if (!mode) return;
       onFocusPane(pane.index);
-      onDropToPath(destPath, data.paths, dropModeFor(e, destPath));
+      onDropToPath(destPath, data.paths, mode);
     },
   });
 
@@ -638,6 +661,9 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
         if (e.key === "Enter") {
           e.preventDefault();
           if (selectedEntries.length > 0) onOpenProperties(selectedEntries);
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          handleGoUp();
         } else if (e.key === "ArrowLeft") {
           e.preventDefault();
           if (activeTab && activeTab.historyIndex > 0) onHistoryBack(pane.index);
@@ -1158,7 +1184,12 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
 
         <div
           className="pane-filelist-container"
-          onClick={() => onUpdatePane(pane.index, { selectedPaths: [] })}
+          ref={listRef}
+          onMouseDown={marquee.onMouseDown}
+          onClick={() => {
+            if (marquee.consumeClick()) return;
+            onUpdatePane(pane.index, { selectedPaths: [] });
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             onFocusPane(pane.index);
@@ -1272,7 +1303,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                     <tr
                       key={entry.path}
                       data-idx={idx}
-                      draggable={!isRenaming}
+                      draggable={htmlDraggable && !isRenaming}
                       onDragStart={(e) => handleDragStart(e, entry)}
                       onMouseDown={(e) => !isRenaming && handleRowMouseDown(e, entry)}
                       onDragEnd={endDrag}
@@ -1360,7 +1391,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                   <div
                     key={entry.path}
                     data-idx={idx}
-                    draggable
+                    draggable={htmlDraggable}
                     onDragStart={(e) => handleDragStart(e, entry)}
                     onMouseDown={(e) => handleRowMouseDown(e, entry)}
                     onDragEnd={endDrag}
@@ -1404,6 +1435,17 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
               })}
             </div>
           )}
+          {marquee.rect && (
+            <div
+              className="marquee-rect"
+              style={{
+                left: marquee.rect.left,
+                top: marquee.rect.top,
+                width: marquee.rect.width,
+                height: marquee.rect.height,
+              }}
+            />
+          )}
         </div>
       </div>
 
@@ -1412,7 +1454,13 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
         <div className="pane-filterbar">
           <div className="filter-inputs-group">
             <label className="filter-field" title="와일드카드(*.jpg;*.png) 또는 파일명 검색어">
-              <Filter size={11} />
+              <ExtensionFilterMenu
+                entries={entries}
+                value={pane.includeFilter}
+                onChange={(v) => onUpdatePane(pane.index, { includeFilter: v })}
+                title="보이기"
+                icon={<Filter size={11} />}
+              />
               <span>필터:</span>
               <input
                 type="text"
@@ -1435,6 +1483,13 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
               className="filter-field neg-filter"
               title="Q-Dir Negativ-Filter: 특정 패턴 제외 (예: Thumbs.db;*.bak)"
             >
+              <ExtensionFilterMenu
+                entries={entries}
+                value={pane.negativeFilter}
+                onChange={(v) => onUpdatePane(pane.index, { negativeFilter: v })}
+                title="제외"
+                icon={<X size={11} />}
+              />
               <span>제외:</span>
               <input
                 type="text"

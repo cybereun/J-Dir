@@ -1085,7 +1085,10 @@ body.col-resizing * {
   flex: 1;
 }
 
+.filter-field > span { white-space: nowrap; flex-shrink: 0; }
+
 .filter-field input {
+  min-width: 0;
   border: none;
   background: transparent;
   color: var(--text-primary);
@@ -1101,6 +1104,41 @@ body.col-resizing * {
   cursor: pointer;
   font-size: 12px;
 }
+
+/* Extension picker button inside the filter fields and its dropdown */
+.ext-filter-btn {
+  display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0;
+  padding: 1px 3px; border: 1px solid transparent; border-radius: 3px;
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+.ext-filter-btn:hover, .ext-filter-btn.open { border-color: var(--border-subtle); background: var(--bg-hover); }
+.ext-filter-btn.has-value { color: var(--accent-primary); }
+.ext-filter-menu {
+  position: fixed; z-index: 1200; width: 260px; max-height: 340px; display: flex; flex-direction: column;
+  background: var(--bg-elevated); color: var(--text-primary);
+  border: 1px solid var(--border-subtle); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  font-size: 12px;
+}
+.ext-filter-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); font-weight: 600;
+}
+.ext-filter-clear {
+  border: none; background: transparent; color: var(--accent-primary); cursor: pointer; font-size: 11.5px;
+}
+.ext-filter-groups { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); }
+.ext-group-chip {
+  padding: 2px 8px; border: 1px solid var(--border-subtle); border-radius: 10px;
+  background: var(--bg-surface); color: var(--text-primary); cursor: pointer; font-size: 11.5px;
+}
+.ext-group-chip.on { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
+.ext-filter-list { overflow: auto; padding: 4px 0; }
+.ext-filter-item { display: flex; align-items: center; gap: 6px; padding: 3px 10px; cursor: pointer; }
+.ext-filter-item:hover { background: var(--bg-hover); }
+.ext-filter-item .ext-name { flex: 1; }
+.ext-filter-item .ext-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ext-filter-item.is-absent .ext-name { color: var(--text-muted); }
+.ext-filter-empty { padding: 8px 10px; color: var(--text-muted); }
 
 .cross-pane-transfer-group {
   display: flex;
@@ -2168,6 +2206,12 @@ body.col-resizing * {
 .file-row.cursor-row, .file-card.cursor-row { outline: 1px dotted currentColor; outline-offset: -2px; }
 
 .drop-hover { outline: 2px solid #2563eb; outline-offset: -2px; background: rgba(37, 99, 235, 0.18) !important; }
+
+/* Rubber-band selection rectangle (positioned in the file list's scroll content) */
+.marquee-rect {
+  position: absolute; z-index: 5; pointer-events: none;
+  border: 1px solid #3b82f6; background: rgba(59, 130, 246, 0.18);
+}
 
 /* v1.1.0 job panel / search / properties */
 .job-panel { position: fixed; right: 14px; bottom: 44px; z-index: 900; display: flex; flex-direction: column; gap: 8px; width: min(360px, 92vw); }

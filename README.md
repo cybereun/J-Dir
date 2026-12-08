@@ -7,7 +7,7 @@
 **Windows를 위한 고성능 4분할(Quad-Pane) 전문가용 파일 탐색기**
 
 [![Developer](https://img.shields.io/badge/Developer-Lebi__Cybereun-2563eb?style=for-the-badge&logo=github&logoColor=white)](https://github.com/cybereun)
-[![Release](https://img.shields.io/badge/Release-v1.2.6-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.2.7-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/cybereun/J-Dir/releases)
 [![Tech Stack](https://img.shields.io/badge/Built%20With-Tauri%20v2%20%7C%20Rust%20%7C%20React%2019-f59e0b?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/cybereun/J-Dir)
 
@@ -80,6 +80,15 @@
 - **편의 기능**: 결과 목록·미리보기 경계선 드래그 조절, 사이드바 ↔ 팝업 창 전환 시 검색 상태 유지, [폴더에서 보기]로 J-Dir 패널에서 해당 파일 선택(Shift+클릭: Windows 탐색기).
 
 ---
+
+## v1.2.7 변경 사항
+- **드래그가 Windows 탐색기와 같아졌습니다**: 같은 드라이브로 끌면 **이동**, 다른 드라이브로 끌면 **복사**합니다. Ctrl은 항상 복사, Shift는 항상 이동입니다. 상단 도구 막대의 **[드래그: 탐색기식]** 버튼을 누르면 예전처럼 **항상 복사**(Shift는 이동)로 바꿀 수 있습니다.
+- 커서도 실제 동작을 따라갑니다: 복사는 "+", 이동은 "+" 없음, 놓아도 아무 일 없는 곳은 금지 표시.
+- **제자리 드롭은 아무것도 하지 않습니다**: 파일을 살짝 끌었다가 원래 폴더에 놓아도 더 이상 복사되지 않습니다(Ctrl을 누르면 사본을 만듭니다). 클릭 중 손떨림은 드래그로 치지 않습니다.
+- **마우스로 영역 선택**: 빈 곳이나 크기·유형·날짜 칸에서 누른 채 끌면 사각형으로 여러 파일을 고릅니다. Ctrl은 선택 반전, Shift는 추가, 목록 끝으로 끌면 자동 스크롤됩니다. (자세히 보기에서 파일 이름을 잡고 끌면 파일 드래그)
+- **Alt+↑** 로 상위 폴더로 이동합니다.
+- **필터 확장자 고르기**: 필터·제외 칸 왼쪽 아이콘을 누르면 지금 폴더에 있는 확장자 목록(개수 포함)과 문서·이미지·압축·실행·영상·음악 묶음이 나옵니다. 체크하면 `*.pdf;*.zip` 이 자동으로 들어갑니다.
+- 다른 프로그램에서 J-Dir로 끌어온 파일은 계속 복사합니다(Shift를 누르면 이동). 그 프로그램이 이동을 허용하는지 알 수 없기 때문입니다.
 
 ## v1.2.6 변경 사항
 - **색인 중 검색**: 문서 분석 결과를 순차적으로 반영하고, 새 폴더만 색인합니다.

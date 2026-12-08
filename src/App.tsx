@@ -58,7 +58,6 @@ import {
   isOwnDrag,
   resolveDropMode,
   setDragStyle,
-  updateDragHint,
   type DragStyle,
 } from "./utils/dragDrop";
 import { PREVIEW_EVENTS, PREVIEW_MODE_KEY, loadWinRect } from "./utils/previewWindow";
@@ -1595,7 +1594,6 @@ export const App: React.FC = () => {
           }
           const target = targetAt(p.position.x, p.position.y);
           if (p.type === "enter" || p.type === "over") {
-            updateDragHint(target?.dataset.dropPath ?? null);
             if (target !== hovered) {
               clearHover();
               if (target) {

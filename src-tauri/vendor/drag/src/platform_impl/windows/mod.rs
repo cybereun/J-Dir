@@ -23,6 +23,7 @@ use windows::{
         System::Ole::{DoDragDrop, OleInitialize},
         System::Ole::{
             IDropSource, IDropSource_Impl, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE,
+            DROPEFFECT_NONE,
         },
         System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
         UI::{
@@ -36,6 +37,9 @@ use windows::{
 };
 
 mod image;
+
+/// J-Dir addition: the window a file drag was started from (0 = none), for the cursor feedback.
+static DRAG_SOURCE_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 static mut OLE_RESULT: Result<()> = Ok(());
 static OLE_UNINITIALIZE: Once = Once::new();
@@ -79,10 +83,11 @@ impl IDropSource_Impl for DropSource {
         }
     }
 
-    fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
-        // J-Dir addition: the webview's drop target always answers "copy", so over our own window we
-        // draw the cursor for what the drop will really do: "move" (no "+") or "none".
-        if unsafe { set_cursor_over_own_window() } {
+    fn GiveFeedback(&self, dweffect: DROPEFFECT) -> HRESULT {
+        // J-Dir addition: the app's own drop targets always answer "copy", so over our own window we
+        // draw the cursor for what the drop will really do: "move" (no "+") or "none". Where no
+        // target accepts the drop at all, the default "none" cursor is already right.
+        if dweffect != DROPEFFECT_NONE && unsafe { set_cursor_over_own_window() } {
             return S_OK;
         }
         DRAGDROP_S_USEDEFAULTCURSORS
@@ -91,28 +96,15 @@ impl IDropSource_Impl for DropSource {
 
 /// Returns true when it set the cursor itself.
 unsafe fn set_cursor_over_own_window() -> bool {
-    use std::sync::atomic::Ordering;
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetWindowThreadProcessId, LoadCursorW, SetCursor, WindowFromPoint, GA_ROOT,
+        GetAncestor, GetClientRect, GetWindowThreadProcessId, LoadCursorW, SetCursor,
+        WindowFromPoint, GA_ROOT,
     };
 
-    let down = |vk: u16| (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0;
-    let (ctrl, shift) = (down(VK_CONTROL.0), down(VK_SHIFT.0));
-    // ole32.dll carries the system drag cursors: 1 = none, 2 = move, 3 = copy, 4 = link.
-    // `None` keeps the default cursor, which is "copy" here.
-    let cursor_id: Option<usize> = match crate::OWN_WINDOW_DROP_HINT.load(Ordering::Relaxed) {
-        1 => shift.then_some(2),
-        2 => (!ctrl).then_some(2),
-        3 => Some(1),
-        4 => (!ctrl).then_some(1),
-        _ => shift.then_some(2),
-    };
-    let Some(cursor_id) = cursor_id else {
-        return false;
-    };
     let mut pt = POINT { x: 0, y: 0 };
     if GetCursorPos(&mut pt).is_err() {
         return false;
@@ -127,6 +119,52 @@ unsafe fn set_cursor_over_own_window() -> bool {
     if pid != GetCurrentProcessId() {
         return false;
     }
+    // Only the window the drag started from has its drop targets described.
+    let source = DRAG_SOURCE_WINDOW.load(std::sync::atomic::Ordering::Relaxed);
+    if source != 0 && GetAncestor(HWND(source), GA_ROOT) != root {
+        return false;
+    }
+
+    // ole32.dll carries the system drag cursors: 1 = none, 2 = move, 3 = copy, 4 = link.
+    // `None` keeps the default cursor, which is "copy" here.
+    let mut local = pt;
+    let mut client = RECT::default();
+    let in_client = ScreenToClient(root, &mut local).as_bool()
+        && GetClientRect(root, &mut client).is_ok()
+        && local.x >= client.left
+        && local.x < client.right
+        && local.y >= client.top
+        && local.y < client.bottom;
+    let cursor_id: Option<usize> = if !in_client {
+        // Title bar and window frame: the window answers "copy" there, but a drop does nothing.
+        Some(1)
+    } else {
+        let down = |vk: u16| (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0;
+        let (ctrl, shift) = (down(VK_CONTROL.0), down(VK_SHIFT.0));
+        let hint = match crate::OWN_WINDOW_DROP_ZONES.lock() {
+            Ok(zones) if !zones.1.is_empty() => {
+                let scale = if zones.0 > 0.0 { zones.0 } else { 1.0 };
+                let (x, y) = (local.x as f64 / scale, local.y as f64 / scale);
+                zones
+                    .1
+                    .iter()
+                    .find(|z| x >= z.left && x < z.right && y >= z.top && y < z.bottom)
+                    // Inside the window but on no drop target (toolbars, status bar): nothing happens.
+                    .map_or(3, |z| z.hint)
+            }
+            _ => 0,
+        };
+        match hint {
+            1 => shift.then_some(2),
+            2 => (!ctrl).then_some(2),
+            3 => Some(1),
+            4 => (!ctrl).then_some(1),
+            _ => shift.then_some(2),
+        }
+    };
+    let Some(cursor_id) = cursor_id else {
+        return false;
+    };
     let Ok(ole32) = GetModuleHandleW(w!("ole32.dll")) else {
         return false;
     };
@@ -313,7 +351,13 @@ pub fn start_drag<W: HasWindowHandle, F: Fn(DragResult, CursorPosition) + Send +
                     };
 
                     let drop_result =
-                        DoDragDrop(&data_object, &drop_source, effect, &mut out_dropeffect);
+                        {
+                            use std::sync::atomic::Ordering;
+                            DRAG_SOURCE_WINDOW.store(_w.hwnd.get(), Ordering::Relaxed);
+                            let r = DoDragDrop(&data_object, &drop_source, effect, &mut out_dropeffect);
+                            DRAG_SOURCE_WINDOW.store(0, Ordering::Relaxed);
+                            r
+                        };
                     let mut pt = POINT { x: 0, y: 0 };
                     GetCursorPos(&mut pt)?;
                     if drop_result == DRAGDROP_S_DROP {

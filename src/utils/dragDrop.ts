@@ -1,5 +1,5 @@
 import type React from "react";
-import { apiDragHint, apiStartNativeDrag, isTauriRuntimeAvailable } from "../services/tauriApi";
+import { apiStartNativeDrag, isTauriRuntimeAvailable } from "../services/tauriApi";
 
 export const DND_MIME = "application/x-jdir-items";
 
@@ -50,7 +50,7 @@ type DragLike = Pick<React.DragEvent, "dataTransfer">;
 export function beginNativeDrag(sourcePaneIndex: number, paths: string[], allowMove: boolean): void {
   currentDragPaths = paths;
   currentDragSourcePane = sourcePaneIndex;
-  void apiStartNativeDrag(paths, allowMove)
+  void apiStartNativeDrag(paths, allowMove, collectDropZones(paths), window.devicePixelRatio || 1)
     .catch(() => undefined)
     .finally(() => endDrag());
 }
@@ -99,7 +99,6 @@ export function endDrag(): void {
     lastOwnDrag = { paths: currentDragPaths, endedAt: Date.now() };
   }
   currentDragPaths = [];
-  lastHint = -1;
 }
 
 export function isJdirDrag(e: DragLike): boolean {
@@ -202,20 +201,37 @@ export function dragIncludesDestination(paths: string[], destPath: string): bool
 }
 
 /**
- * Cursor hint for J-Dir's own drag while it is over J-Dir's window (the webview's drop target always
- * reports "copy", so the drag source draws the cursor itself): 1 = copies, 2 = moves,
- * 3 = nothing happens there, 4 = same folder (nothing, or a copy with Ctrl). Ctrl/Shift are applied
- * live on the native side.
+ * What a plain drop (no Ctrl/Shift) of `paths` onto `destPath` does, as the drag cursor shows it:
+ * 1 = copies, 2 = moves, 3 = nothing, 4 = same folder (nothing, or a copy with Ctrl).
  */
-let lastHint = -1;
+function cursorHint(paths: string[], destPath: string): number {
+  if (dragIncludesDestination(paths, destPath)) return 3;
+  if (allAlreadyIn(paths, destPath)) return 4;
+  return dragStyle === "explorer" && sameVolume(paths, destPath) ? 2 : 1;
+}
 
-export function updateDragHint(destPath: string | null): void {
-  if (currentDragPaths.length === 0) return;
-  let hint: number;
-  if (!destPath || dragIncludesDestination(currentDragPaths, destPath)) hint = 3;
-  else if (allAlreadyIn(currentDragPaths, destPath)) hint = 4;
-  else hint = dragStyle === "explorer" && sameVolume(currentDragPaths, destPath) ? 2 : 1;
-  if (hint === lastHint) return;
-  lastHint = hint;
-  void apiDragHint(hint).catch(() => undefined);
+/**
+ * Snapshot of every drop target on screen as [left, top, right, bottom, hint] in CSS px, innermost
+ * first, each clipped to the scroll areas around it. The webview cannot be asked anything while the
+ * OS drag runs, so the drag source uses this to draw the cursor for J-Dir's own window: the webview's
+ * drop target always reports "copy".
+ */
+export function collectDropZones(paths: string[]): number[][] {
+  const zones: { area: number; z: number[] }[] = [];
+  document.querySelectorAll<HTMLElement>("[data-drop-path]").forEach((el) => {
+    const dest = el.dataset.dropPath;
+    if (!dest) return;
+    const r = el.getBoundingClientRect();
+    let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+      const c = p.getBoundingClientRect();
+      [l, t, rr, b] = [Math.max(l, c.left), Math.max(t, c.top), Math.min(rr, c.right), Math.min(b, c.bottom)];
+    }
+    if (rr <= l || b <= t) return;
+    zones.push({ area: (rr - l) * (b - t), z: [l, t, rr, b, cursorHint(paths, dest)] });
+  });
+  // Drop targets nest (a folder row inside its pane); the smaller one is the one under the pointer.
+  return zones.sort((a, b) => a.area - b.area).map((x) => x.z);
 }

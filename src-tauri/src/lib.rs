@@ -305,15 +305,32 @@ const DRAG_ICON: &[u8] = include_bytes!("../icons/64x64.png");
 /// desktop, Explorer folders, ...) receive real files instead of a path string.
 /// Synchronous on purpose: Tauri runs it on the main thread, which OLE requires, and it returns
 /// when the drag has finished.
+///
+/// `zones` are the window's drop targets as `[left, top, right, bottom, hint]` in CSS px (innermost
+/// first) and `scale` the CSS-px-to-pixel ratio: the webview cannot be asked anything while the drag
+/// runs, so they are handed over up front for the drag cursor (see `drag::OWN_WINDOW_DROP_ZONES`).
 #[tauri::command]
-fn cmd_start_drag(window: tauri::Window, paths: Vec<String>, allow_move: bool) -> Result<(), String> {
+fn cmd_start_drag(
+    window: tauri::Window,
+    paths: Vec<String>,
+    allow_move: bool,
+    zones: Option<Vec<[f64; 5]>>,
+    scale: Option<f64>,
+) -> Result<(), String> {
     let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).filter(|p| p.exists()).collect();
     if files.is_empty() {
         return Err("끌어갈 파일을 찾을 수 없습니다.".to_string());
     }
+    set_drop_zones(
+        scale.unwrap_or(1.0),
+        zones
+            .unwrap_or_default()
+            .into_iter()
+            .map(|z| drag::DropZone { left: z[0], top: z[1], right: z[2], bottom: z[3], hint: z[4] as u8 })
+            .collect(),
+    );
     // A panic here would take the whole app down (this runs inside the window message loop), so any
     // failure while building the shell data object is turned into an ordinary error instead.
-    drag::OWN_WINDOW_DROP_HINT.store(0, std::sync::atomic::Ordering::Relaxed);
     let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         drag::start_drag(
             &window,
@@ -328,19 +345,17 @@ fn cmd_start_drag(window: tauri::Window, paths: Vec<String>, allow_move: bool) -
             },
         )
     }));
-    drag::OWN_WINDOW_DROP_HINT.store(0, std::sync::atomic::Ordering::Relaxed);
+    set_drop_zones(1.0, Vec::new());
     match started {
         Ok(result) => result.map_err(|e| format!("파일 끌기 실패: {}", e)),
         Err(_) => Err("파일 끌기를 시작하지 못했습니다. (셸이 이 경로를 처리하지 못했습니다)".to_string()),
     }
 }
 
-/// Updated by the frontend while J-Dir's own drag moves over its window, so the drag cursor shows what
-/// the drop will do there (see `drag::OWN_WINDOW_DROP_HINT`). Async so it runs off the main thread,
-/// which is busy inside the drag loop.
-#[tauri::command(async)]
-fn cmd_drag_hint(hint: u8) {
-    drag::OWN_WINDOW_DROP_HINT.store(hint, std::sync::atomic::Ordering::Relaxed);
+fn set_drop_zones(scale: f64, zones: Vec<drag::DropZone>) {
+    if let Ok(mut z) = drag::OWN_WINDOW_DROP_ZONES.lock() {
+        *z = (scale, zones);
+    }
 }
 
 const PREVIEW_WINDOW: &str = "preview";
@@ -566,7 +581,6 @@ pub fn run() {
             cmd_index_search,
             cmd_focus_main_window,
             cmd_start_drag,
-            cmd_drag_hint,
             cmd_modifier_keys,
             cmd_open_preview_window,
             cmd_close_preview_window,

@@ -420,13 +420,17 @@ export function isTauriRuntimeAvailable(): boolean {
 }
 
 /** Starts an OS-level file drag; resolves when the drag ends (dropped or cancelled). */
-export async function apiStartNativeDrag(paths: string[], allowMove = false): Promise<void> {
-  await invoke("cmd_start_drag", { paths, allowMove });
-}
-
-/** Tells the running native drag what cursor to show over J-Dir's own window (see `updateDragHint`). */
-export async function apiDragHint(hint: number): Promise<void> {
-  await invoke("cmd_drag_hint", { hint });
+/**
+ * `zones`: the window's drop targets as [left, top, right, bottom, hint] in CSS px (innermost first),
+ * so the drag cursor can show the real outcome while the drag runs (see `collectDropZones`).
+ */
+export async function apiStartNativeDrag(
+  paths: string[],
+  allowMove = false,
+  zones: number[][] = [],
+  scale = 1
+): Promise<void> {
+  await invoke("cmd_start_drag", { paths, allowMove, zones, scale });
 }
 
 export async function apiModifierKeys(): Promise<{ ctrl: boolean; shift: boolean; alt: boolean }> {

@@ -86,11 +86,24 @@ use std::path::PathBuf;
 mod platform_impl;
 pub use platform_impl::start_drag;
 
-/// J-Dir addition: what dropping at the pointer would do while a drag is over the app's own window,
-/// set by the app as the pointer moves (its webview drop target always answers "copy").
-/// 0 = unknown (Shift shows the move cursor), 1 = copy, 2 = move, 3 = nothing,
+/// J-Dir addition: one drop target on the app's own window, in its client area (CSS px × `scale`).
+/// `hint` is what dropping there does without modifier keys: 1 = copy, 2 = move, 3 = nothing,
 /// 4 = back into the source folder (nothing, or a copy with Ctrl).
-pub static OWN_WINDOW_DROP_HINT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[derive(Clone, Copy, Debug)]
+pub struct DropZone {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub hint: u8,
+}
+
+/// J-Dir addition: the drop targets of the window the drag starts from, innermost first, and the
+/// CSS-px-to-pixel scale. The app's webview drop target always answers "copy" and cannot be asked
+/// anything while the drag runs, so the drag source looks the pointer up here to draw the right cursor.
+/// Empty = unknown (Shift shows the move cursor).
+pub static OWN_WINDOW_DROP_ZONES: std::sync::Mutex<(f64, Vec<DropZone>)> =
+    std::sync::Mutex::new((1.0, Vec::new()));
 
 pub type Result<T> = std::result::Result<T, Error>;
 

@@ -7,7 +7,7 @@
 **Windows를 위한 고성능 4분할(Quad-Pane) 전문가용 파일 탐색기**
 
 [![Developer](https://img.shields.io/badge/Developer-Lebi__Cybereun-2563eb?style=for-the-badge&logo=github&logoColor=white)](https://github.com/cybereun)
-[![Release](https://img.shields.io/badge/Release-v1.2.8-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.2.9-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/cybereun/J-Dir/releases)
 [![Tech Stack](https://img.shields.io/badge/Built%20With-Tauri%20v2%20%7C%20Rust%20%7C%20React%2019-f59e0b?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/cybereun/J-Dir)
 
@@ -80,6 +80,10 @@
 - **편의 기능**: 결과 목록·미리보기 경계선 드래그 조절, 사이드바 ↔ 팝업 창 전환 시 검색 상태 유지, [폴더에서 보기]로 J-Dir 패널에서 해당 파일 선택(Shift+클릭: Windows 탐색기).
 
 ---
+
+## v1.2.9 변경 사항
+- **Enter로 선택한 파일을 모두 엽니다**: 여러 파일을 드래그/Ctrl 선택한 뒤 Enter를 누르면 선택한 파일이 전부 열립니다(우클릭 메뉴 "선택한 N개 열기"도 동일). 폴더가 섞여 있으면 폴더는 건너뛰고, 16개 이상이면 확인을 먼저 묻습니다.
+- **Ctrl+N = 새 폴더 만들기**: 기존 F7과 함께 쓸 수 있고, 버튼·메뉴 안내에도 표시됩니다.
 
 ## v1.2.8 변경 사항
 - **드래그 커서가 실제 동작을 보여 줍니다**: v1.2.7에서는 J-Dir 창 안에서 커서가 늘 "+"(복사)로만 보였습니다. 이제 이동이면 "+" 없는 커서, 복사면 "+", 놓아도 아무 일 없는 곳(원래 폴더, 제목 표시줄, 창 테두리, 도구 막대)은 금지 표시가 나옵니다. Ctrl·Shift를 누르면 바로 바뀝니다.

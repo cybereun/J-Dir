@@ -458,6 +458,40 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
     }
   };
 
+  /**
+   * Enter / "열기" on a multi-selection: opens every selected file (like Q-Dir and Explorer). A lone
+   * folder is entered; folders among several items are skipped. Many files at once ask first.
+   */
+  const openSelection = async (items: FileEntry[]) => {
+    onFocusPane(pane.index);
+    if (items.length === 1) {
+      handleItemDoubleClick(items[0]);
+      return;
+    }
+    const files = items.filter((it) => !it.isDir);
+    const folders = items.length - files.length;
+    if (files.length === 0) {
+      onNotify("여러 폴더는 한꺼번에 열 수 없습니다. 폴더 하나만 선택해 주세요.", true);
+      return;
+    }
+    if (files.length > 15 && !window.confirm(`파일 ${files.length}개를 한꺼번에 엽니다. 계속할까요?`)) return;
+    let failed = 0;
+    for (const f of files) {
+      try {
+        await apiOpenItem(f.path);
+      } catch (err) {
+        failed++;
+        onNotify(String(err), true);
+      }
+      // Some programs (viewers, HWP) stumble when launched back to back.
+      await new Promise((r) => window.setTimeout(r, 120));
+    }
+    const opened = files.length - failed;
+    if (opened > 0) {
+      onNotify(`파일 ${opened}개를 열었습니다.${folders > 0 ? ` (폴더 ${folders}개는 건너뜀)` : ""}`);
+    }
+  };
+
   const handleGoUp = () => {
     const parent = getParentPath(currentPath);
     if (parent) {
@@ -681,6 +715,13 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
         onUpdatePane(pane.index, { selectedPaths: visibleEntries.map((it) => it.path) });
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "n") {
+        // Ctrl+N = new folder (the webview would otherwise try to open a new window)
+        e.preventDefault();
+        setCreatingMode("folder");
+        setCreateNameInput("새 폴더");
+        return;
+      }
       if (e.ctrlKey || e.metaKey) return;
 
       switch (e.key) {
@@ -721,6 +762,11 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           moveTo(visibleEntries.length - 1, e.shiftKey);
           return;
         case "Enter": {
+          if (selectedEntries.length > 1) {
+            e.preventDefault();
+            void openSelection(selectedEntries);
+            return;
+          }
           const idx = currentCursor();
           const target =
             idx >= 0 && pane.selectedPaths.includes(visibleEntries[idx]?.path)
@@ -868,7 +914,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
               setCreatingMode("folder");
               setCreateNameInput("새 폴더");
             }}
-            title="새 폴더 만들기 (F7)"
+            title="새 폴더 만들기 (F7, Ctrl+N)"
           >
             <FolderPlus size={13} />
           </button>
@@ -1638,12 +1684,22 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 type="button"
                 className="ctx-item primary"
                 onClick={() => {
-                  handleItemDoubleClick(contextMenu.entry!);
+                  if (selectedEntries.length > 1 && selectedEntries.some((it) => it.path === contextMenu.entry!.path)) {
+                    void openSelection(selectedEntries);
+                  } else {
+                    handleItemDoubleClick(contextMenu.entry!);
+                  }
                   setContextMenu(null);
                 }}
               >
                 <ExternalLink size={13} />
-                <span>{contextMenu.entry.isDir ? "폴더 열기" : "파일 실행 / 열기"}</span>
+                <span>
+                  {selectedEntries.length > 1 && selectedEntries.some((it) => it.path === contextMenu.entry!.path)
+                    ? `선택한 ${selectedEntries.length}개 열기`
+                    : contextMenu.entry.isDir
+                      ? "폴더 열기"
+                      : "파일 실행 / 열기"}
+                </span>
               </button>
               <button
                 type="button"
@@ -1713,7 +1769,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             }}
           >
             <FolderPlus size={13} />
-            <span>새 폴더 만들기 (F7)</span>
+            <span>새 폴더 만들기 (F7, Ctrl+N)</span>
           </button>
           <button
             type="button"

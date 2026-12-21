@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  FolderOpen,
   Archive,
   Info,
   PackageOpen,
@@ -49,6 +50,7 @@ import {
   apiOpenInExplorer,
   apiOpenInTerminal,
   apiOpenItem,
+  apiResolveShortcut,
   apiRenameItem,
   isTauriRuntimeAvailable,
 } from "../services/tauriApi";
@@ -72,6 +74,7 @@ import {
 } from "../utils/dragDrop";
 import { DirectoryTree } from "./DirectoryTree";
 import { useMarqueeSelection } from "./useMarqueeSelection";
+import { actionFor, hintFor, useShortcutBindings } from "../utils/shortcuts";
 import { ExtensionFilterMenu } from "./ExtensionFilterMenu";
 import {
   Drive3DIcon,
@@ -172,6 +175,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
   onEntriesLoaded,
   onNotify,
 }) => {
+  useShortcutBindings(); // re-render labels when shortcuts are changed in Settings
   const activeTab = useMemo(
     () => pane.tabs.find((t) => t.id === pane.activeTabId) || pane.tabs[0],
     [pane.tabs, pane.activeTabId]
@@ -453,9 +457,33 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
     onFocusPane(pane.index);
     if (entry.isDir) {
       onNavigate(pane.index, entry.path, true);
+    } else if (entry.extension.toLowerCase() === "lnk") {
+      void openShortcut(entry);
     } else {
       apiOpenItem(entry.path).catch((err) => onNotify(String(err), true));
     }
+  };
+
+  /** A shortcut to a folder opens that folder here (like Q-Dir); anything else runs as usual. */
+  const openShortcut = async (entry: FileEntry) => {
+    let target: Awaited<ReturnType<typeof apiResolveShortcut>> = null;
+    try {
+      target = await apiResolveShortcut(entry.path);
+    } catch {
+      target = null;
+    }
+    if (target && target.isDir) {
+      onNavigate(pane.index, target.target, true);
+      return;
+    }
+    // Programs, documents and special shortcuts (installer-advertised apps, Control Panel items)
+    // go to Windows as before; Windows shows its own message when the target is gone.
+    apiOpenItem(entry.path).catch((err) =>
+      onNotify(
+        target && !target.exists ? `바로 가기 대상을 찾을 수 없습니다: ${target.target}` : String(err),
+        true
+      )
+    );
   };
 
   /**
@@ -691,38 +719,44 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (renamingRef.current) return;
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          if (selectedEntries.length > 0) onOpenProperties(selectedEntries);
-        } else if (e.key === "ArrowUp") {
-          e.preventDefault();
-          handleGoUp();
-        } else if (e.key === "ArrowLeft") {
-          e.preventDefault();
-          if (activeTab && activeTab.historyIndex > 0) onHistoryBack(pane.index);
-        } else if (e.key === "ArrowRight") {
-          e.preventDefault();
-          if (activeTab && activeTab.historyIndex < activeTab.history.length - 1) {
-            onHistoryForward(pane.index);
-          }
+      // User-changeable shortcuts (Settings → 단축키)
+      const action = actionFor(e, "pane");
+      if (action) {
+        e.preventDefault();
+        switch (action) {
+          case "properties":
+            if (selectedEntries.length > 0) onOpenProperties(selectedEntries);
+            break;
+          case "goUp":
+            handleGoUp();
+            break;
+          case "back":
+            if (activeTab && activeTab.historyIndex > 0) onHistoryBack(pane.index);
+            break;
+          case "forward":
+            if (activeTab && activeTab.historyIndex < activeTab.history.length - 1) {
+              onHistoryForward(pane.index);
+            }
+            break;
+          case "selectAll":
+            onUpdatePane(pane.index, { selectedPaths: visibleEntries.map((it) => it.path) });
+            break;
+          case "newFolder":
+            setCreatingMode("folder");
+            setCreateNameInput("새 폴더");
+            break;
+          case "rename":
+            if (selectedEntries.length === 1) startRename(selectedEntries[0]);
+            break;
+          case "refresh":
+            loadDir();
+            break;
         }
         return;
       }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        e.preventDefault();
-        onUpdatePane(pane.index, { selectedPaths: visibleEntries.map((it) => it.path) });
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "n") {
-        // Ctrl+N = new folder (the webview would otherwise try to open a new window)
-        e.preventDefault();
-        setCreatingMode("folder");
-        setCreateNameInput("새 폴더");
-        return;
-      }
-      if (e.ctrlKey || e.metaKey) return;
+      // Ctrl+N would open a new webview window even when Ctrl+N is rebound elsewhere.
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyN") e.preventDefault();
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       switch (e.key) {
         case "ArrowDown":
@@ -778,21 +812,6 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           }
           return;
         }
-        case "F2":
-          if (selectedEntries.length === 1) {
-            e.preventDefault();
-            startRename(selectedEntries[0]);
-          }
-          return;
-        case "F5":
-          e.preventDefault();
-          loadDir();
-          return;
-        case "F7":
-          e.preventDefault();
-          setCreatingMode("folder");
-          setCreateNameInput("새 폴더");
-          return;
         default:
           break;
       }
@@ -889,7 +908,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                     e.stopPropagation();
                     onCloseTab(pane.index, tab.id);
                   }}
-                  title="탭 닫기"
+                  title={`탭 닫기 (${hintFor("closeTab")} · 닫은 탭 다시 열기 ${hintFor("reopenTab")})`}
                 >
                   <X size={11} />
                 </button>
@@ -900,7 +919,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             type="button"
             className="tab-add-btn"
             onClick={() => onAddTab(pane.index, currentPath)}
-            title="현재 경로로 새 탭 열기 (Ctrl+T)"
+            title={`현재 경로로 새 탭 열기 (${hintFor("newTab")})`}
           >
             <Plus size={13} />
           </button>
@@ -914,7 +933,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
               setCreatingMode("folder");
               setCreateNameInput("새 폴더");
             }}
-            title="새 폴더 만들기 (F7, Ctrl+N)"
+            title={`새 폴더 만들기 (${hintFor("newFolder")})`}
           >
             <FolderPlus size={13} />
           </button>
@@ -933,7 +952,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             type="button"
             className="pane-tool-btn"
             onClick={onOpenSearch}
-            title="파일 검색 (Ctrl+F)"
+            title={`파일 검색 (${hintFor("search")})`}
           >
             <Search size={13} />
           </button>
@@ -988,7 +1007,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             className="nav-icon-btn"
             disabled={!activeTab || activeTab.historyIndex <= 0}
             onClick={() => onHistoryBack(pane.index)}
-            title="뒤로 (Alt+Left)"
+            title={`뒤로 (${hintFor("back")})`}
           >
             <ArrowLeft size={13} />
           </button>
@@ -997,7 +1016,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             className="nav-icon-btn"
             disabled={!activeTab || activeTab.historyIndex >= activeTab.history.length - 1}
             onClick={() => onHistoryForward(pane.index)}
-            title="앞으로 (Alt+Right)"
+            title={`앞으로 (${hintFor("forward")})`}
           >
             <ArrowRight size={13} />
           </button>
@@ -1022,7 +1041,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             type="button"
             className="nav-icon-btn"
             onClick={loadDir}
-            title="새로고침 (F5)"
+            title={`새로고침 (${hintFor("refresh")})`}
           >
             <RefreshCw size={13} className={loading ? "spin-anim" : ""} />
           </button>
@@ -1621,7 +1640,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 if (target) startRename(target);
               }}
             >
-              이름변경(F2)
+              이름변경({hintFor("rename")})
             </button>
           )}
           {pane.selectedPaths.length > 0 && (
@@ -1633,7 +1652,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                   onCopySelectionToClipboard(pane.index, "copy", pane.selectedPaths)
                 }
               >
-                복사(Ctrl+C)
+                복사({hintFor("copy")})
               </button>
               <button
                 type="button"
@@ -1701,6 +1720,26 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                       : "파일 실행 / 열기"}
                 </span>
               </button>
+              {contextMenu.entry.extension.toLowerCase() === "lnk" && (
+                <button
+                  type="button"
+                  className="ctx-item"
+                  onClick={async () => {
+                    const entry = contextMenu.entry!;
+                    setContextMenu(null);
+                    const t = await apiResolveShortcut(entry.path).catch(() => null);
+                    if (!t) {
+                      onNotify("이 바로 가기는 폴더 위치를 알 수 없는 종류입니다.", true);
+                      return;
+                    }
+                    const parent = t.isDir ? t.target : getParentPath(t.target);
+                    if (parent) onNavigate(pane.index, parent, true);
+                  }}
+                >
+                  <FolderOpen size={13} />
+                  <span>바로 가기 대상 위치 열기</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="ctx-item"
@@ -1710,7 +1749,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 }}
               >
                 <Edit3 size={13} />
-                <span>이름 바꾸기 (F2)</span>
+                <span>이름 바꾸기 ({hintFor("rename")})</span>
               </button>
               <div className="ctx-divider" />
             </>
@@ -1727,7 +1766,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 }}
               >
                 <Copy size={13} />
-                <span>복사 (Ctrl+C)</span>
+                <span>복사 ({hintFor("copy")})</span>
               </button>
               <button
                 type="button"
@@ -1738,7 +1777,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 }}
               >
                 <Scissors size={13} />
-                <span>잘라내기 (Ctrl+X)</span>
+                <span>잘라내기 ({hintFor("cut")})</span>
               </button>
             </>
           )}
@@ -1753,7 +1792,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           >
             <Clipboard size={13} />
             <span>
-              여기에 붙여넣기 (Ctrl+V)
+              여기에 붙여넣기 ({hintFor("paste")})
               {clipboard && clipboard.paths.length > 0 ? ` · ${clipboard.paths.length}개` : ""}
             </span>
           </button>
@@ -1769,7 +1808,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             }}
           >
             <FolderPlus size={13} />
-            <span>새 폴더 만들기 (F7, Ctrl+N)</span>
+            <span>새 폴더 만들기 ({hintFor("newFolder")})</span>
           </button>
           <button
             type="button"
@@ -1815,7 +1854,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             }}
           >
             <Search size={13} />
-            <span>파일 검색 (Ctrl+F)</span>
+            <span>파일 검색 ({hintFor("search")})</span>
           </button>
           {selectedEntries.length > 0 && (
             <>
@@ -1892,7 +1931,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 }}
               >
                 <Info size={13} />
-                <span>속성 (Alt+Enter)</span>
+                <span>속성 ({hintFor("properties")})</span>
               </button>
             </>
           )}

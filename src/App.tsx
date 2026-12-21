@@ -62,6 +62,8 @@ import {
 } from "./utils/dragDrop";
 import { PREVIEW_EVENTS, PREVIEW_MODE_KEY, loadWinRect } from "./utils/previewWindow";
 import { GlobalFooter } from "./components/GlobalFooter";
+import { SettingsModal } from "./components/SettingsModal";
+import { actionFor } from "./utils/shortcuts";
 import { JobPanel } from "./components/JobPanel";
 import { PropertiesModal } from "./components/PropertiesModal";
 import { SearchModal } from "./components/SearchModal";
@@ -316,7 +318,7 @@ export const App: React.FC = () => {
 
   // Modals state
   const [activeModal, setActiveModal] = useState<
-    "color" | "presets" | "export" | "update" | "search" | null
+    "color" | "presets" | "export" | "update" | "search" | "settings" | null
   >(null);
   const [savedPresets, setSavedPresets] = useState<SavedQdrPreset[]>(() => {
     try {
@@ -608,10 +610,18 @@ export const App: React.FC = () => {
     );
   }, []);
 
+  const closedTabsRef = useRef<{ paneIndex: number; tab: PaneTab }[]>([]);
+
   const handleCloseTab = useCallback((paneIndex: number, tabId: string) => {
     setPanes((prev) =>
       prev.map((p, idx) => {
         if (idx !== paneIndex || p.tabs.length <= 1) return p;
+        const closed = p.tabs.find((t) => t.id === tabId);
+        const stack = closedTabsRef.current;
+        if (closed && stack[stack.length - 1]?.tab.id !== closed.id) {
+          stack.push({ paneIndex, tab: closed });
+          if (stack.length > 30) stack.shift();
+        }
         const remaining = p.tabs.filter((t) => t.id !== tabId);
         const nextActiveId =
           p.activeTabId === tabId ? remaining[remaining.length - 1].id : p.activeTabId;
@@ -623,6 +633,21 @@ export const App: React.FC = () => {
         };
       })
     );
+  }, []);
+
+  /** Ctrl+Shift+T: bring back the most recently closed tab, with its history, in its own pane. */
+  const handleReopenTab = useCallback((): number | null => {
+    const last = closedTabsRef.current.pop();
+    if (!last) return null;
+    const tab: PaneTab = { ...last.tab, id: `tab-${last.paneIndex}-${Date.now()}` };
+    setPanes((prev) =>
+      prev.map((p, idx) =>
+        idx === last.paneIndex
+          ? { ...p, tabs: [...p.tabs, tab], activeTabId: tab.id, selectedPaths: [] }
+          : p
+      )
+    );
+    return last.paneIndex;
   }, []);
 
   const handleSelectTab = useCallback((paneIndex: number, tabId: string) => {
@@ -1083,49 +1108,70 @@ export const App: React.FC = () => {
         activePane.tabs.find((t) => t.id === activePane.activeTabId) ||
         activePane.tabs[0];
 
-      if (e.altKey && ["1", "2", "3", "4"].includes(e.key)) {
+      const action = actionFor(e, "app");
+      if (!action) return;
+      const hasSelection = activePane.selectedPaths.length > 0;
+
+      if (action.startsWith("focusPane")) {
         e.preventDefault();
-        const idx = Number(e.key) - 1;
+        const idx = Number(action.slice(-1)) - 1;
         if (layoutMode === "1-single" || visiblePanes.includes(idx)) {
           setActiveFocus(idx);
         }
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
-        if (activePane.selectedPaths.length > 0) {
+      if (action === "copy") {
+        if (hasSelection) {
           e.preventDefault();
           handleCopySelectionToClipboard(activeFocus, "copy", activePane.selectedPaths);
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
-        if (activePane.selectedPaths.length > 0) {
+      } else if (action === "cut") {
+        if (hasSelection) {
           e.preventDefault();
           handleCopySelectionToClipboard(activeFocus, "cut", activePane.selectedPaths);
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+      } else if (action === "paste") {
         e.preventDefault();
         handlePasteFromClipboard(activeFocus);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      } else if (action === "undo") {
         e.preventDefault();
         performUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      } else if (action === "search") {
         e.preventDefault();
         setActiveModal("search");
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") {
+      } else if (action === "openSettings") {
+        e.preventDefault();
+        setActiveModal("settings");
+      } else if (action === "newTab") {
         e.preventDefault();
         handleAddTab(activeFocus, activeTab?.path);
-      } else if (e.key === "Delete") {
-        if (activePane.selectedPaths.length > 0) {
-          e.preventDefault();
-          handleDeletePaths(activeFocus, activePane.selectedPaths, e.shiftKey);
-        }
-      } else if (e.key === "Backspace") {
+      } else if (action === "closeTab") {
         e.preventDefault();
-        const parent = getParentPath(activeTab?.path || "C:\\");
-        if (parent) {
-          handleNavigate(activeFocus, parent, true);
+        if (activePane.tabs.length <= 1) {
+          notify("마지막 탭은 닫을 수 없습니다.");
+        } else if (activeTab) {
+          handleCloseTab(activeFocus, activeTab.id);
         }
-      } else if (e.key === "F6") {
+      } else if (action === "reopenTab") {
+        e.preventDefault();
+        const paneIdx = handleReopenTab();
+        if (paneIdx === null) notify("다시 열 탭이 없습니다.");
+        else if (layoutMode === "1-single" || visiblePanes.includes(paneIdx)) setActiveFocus(paneIdx);
+      } else if (action === "nextTab" || action === "prevTab") {
+        e.preventDefault();
+        const n = activePane.tabs.length;
+        if (n > 1) {
+          const pos = Math.max(0, activePane.tabs.findIndex((t) => t.id === activePane.activeTabId));
+          const next = activePane.tabs[(pos + (action === "nextTab" ? 1 : n - 1)) % n];
+          handleSelectTab(activeFocus, next.id);
+        }
+      } else if (action === "delete" || action === "deletePermanent") {
+        if (hasSelection) {
+          e.preventDefault();
+          handleDeletePaths(activeFocus, activePane.selectedPaths, action === "deletePermanent");
+        }
+      } else if (action === "sendToNextPane") {
         // Quick move to the next *visible* pane
         if (activePane.selectedPaths.length > 0) {
           e.preventDefault();
@@ -1158,8 +1204,10 @@ export const App: React.FC = () => {
     handlePasteFromClipboard,
     handleCopySelectionToClipboard,
     handleAddTab,
+    handleCloseTab,
+    handleReopenTab,
+    handleSelectTab,
     handleDeletePaths,
-    handleNavigate,
     handleTransferBetweenPanes,
   ]);
 
@@ -1741,17 +1789,7 @@ export const App: React.FC = () => {
         onToggleColorStart={() => setUseColorStart((v) => !v)}
         showHidden={showHidden}
         onToggleShowHidden={() => setShowHidden((v) => !v)}
-        dragStyle={dragStyle}
-        onToggleDragStyle={() => {
-          const next: DragStyle = dragStyle === "explorer" ? "copy" : "explorer";
-          setDragStyle(next);
-          setDragStyleState(next);
-          notify(
-            next === "explorer"
-              ? "드래그: 탐색기 방식 (같은 드라이브는 이동, 다른 드라이브는 복사 · Ctrl 복사 · Shift 이동)"
-              : "드래그: 항상 복사 (Shift를 누르면 이동)"
-          );
-        }}
+        onOpenSettings={() => setActiveModal("settings")}
         zoomPct={zoomPct}
         onChangeZoom={setZoomPct}
         magnifierActive={magnifierActive}
@@ -1873,6 +1911,18 @@ export const App: React.FC = () => {
           errorMsg={updateError}
           onCheckAgain={() => handleCheckUpdates(true)}
           onInstallNow={handleInstallUpdateAndRestart}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === "settings" && (
+        <SettingsModal
+          dragStyle={dragStyle}
+          onChangeDragStyle={(next) => {
+            setDragStyle(next);
+            setDragStyleState(next);
+          }}
+          onNotify={notify}
           onClose={() => setActiveModal(null)}
         />
       )}

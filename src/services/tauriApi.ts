@@ -298,6 +298,32 @@ export async function apiOpenItem(path: string): Promise<void> {
   return invoke<void>("cmd_open_item", { path });
 }
 
+export interface ShortcutTarget {
+  target: string;
+  isDir: boolean;
+  exists: boolean;
+}
+
+/** Where a .lnk points; null for shortcuts that are not a plain file/folder (e.g. Control Panel). */
+export async function apiResolveShortcut(path: string): Promise<ShortcutTarget | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ShortcutTarget | null>("cmd_resolve_shortcut", { path });
+}
+
+export interface SystemIconImage {
+  w: number;
+  h: number;
+  rgba: string;
+}
+
+export async function apiFileIcons(
+  items: { path: string; byExtension: boolean }[],
+  large: boolean
+): Promise<(SystemIconImage | null)[]> {
+  if (!isTauriRuntime()) return items.map(() => null);
+  return invoke<(SystemIconImage | null)[]>("cmd_file_icons", { items, large });
+}
+
 export async function apiOpenInExplorer(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>("cmd_open_in_explorer", { path });

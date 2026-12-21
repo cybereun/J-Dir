@@ -1,4 +1,6 @@
 import React from "react";
+import { useIconStyle } from "../utils/iconStyle";
+import { useSystemIcon } from "../utils/systemIcons";
 import { FileEntry } from "../types/jdir";
 
 interface IconSizeProps {
@@ -377,7 +379,26 @@ export const QuickLink3DIcon: React.FC<IconSizeProps & { label: string }> = ({
 /**
  * 3D Graphic File & Folder Icon Resolver for ExplorerPane
  */
+/**
+ * File/folder icon used everywhere. Files get the icon Windows Explorer shows (the installed
+ * program's icon) unless Settings → 표시 picks J-Dir's own icons; folders keep J-Dir's folder.
+ * J-Dir's icon is shown while the Windows icon loads and when Windows has none.
+ */
 export const EntryGraphic3DIcon: React.FC<{
+  entry: FileEntry;
+  size?: number;
+}> = ({ entry, size = 18 }) => {
+  const style = useIconStyle();
+  const useSystem = style === "system" && !entry.isDir;
+  const url = useSystemIcon(entry.path, entry.extension || "", size, useSystem);
+  if (useSystem && url) {
+    return <img className="system-file-icon" src={url} width={size} height={size} alt="" draggable={false} />;
+  }
+  return <BuiltinEntryIcon entry={entry} size={size} />;
+};
+
+/** J-Dir's own 3D icons by file kind. */
+export const BuiltinEntryIcon: React.FC<{
   entry: FileEntry;
   size?: number;
 }> = ({ entry, size = 18 }) => {

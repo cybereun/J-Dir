@@ -9,6 +9,8 @@ pub mod models;
 pub mod preview;
 pub mod qdir_compat;
 pub mod search;
+pub mod shortcut;
+pub mod sysicon;
 pub mod updater;
 pub mod win_state;
 pub mod zipview;
@@ -145,6 +147,18 @@ fn cmd_create_text_file(
 #[tauri::command(async)]
 fn cmd_open_item(path: String) -> Result<(), String> {
     file_actions::open_item(path)
+}
+
+/// Where a .lnk points (None when it is not a plain file/folder shortcut, e.g. Control Panel items).
+#[tauri::command(async)]
+fn cmd_resolve_shortcut(path: String) -> Result<Option<shortcut::ShortcutTarget>, String> {
+    shortcut::resolve_shortcut(&path)
+}
+
+/// Explorer's icons for the requested files/extensions (RGBA), in request order.
+#[tauri::command(async)]
+fn cmd_file_icons(items: Vec<sysicon::IconRequest>, large: bool) -> Vec<Option<sysicon::IconImage>> {
+    sysicon::file_icons(items, large)
 }
 
 #[tauri::command(async)]
@@ -560,6 +574,8 @@ pub fn run() {
             cmd_create_directory,
             cmd_create_text_file,
             cmd_open_item,
+            cmd_resolve_shortcut,
+            cmd_file_icons,
             cmd_open_in_explorer,
             cmd_open_in_terminal,
             cmd_export_file_list,

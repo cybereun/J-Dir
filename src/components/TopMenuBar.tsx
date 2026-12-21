@@ -10,12 +10,12 @@ import {
   FolderTree,
   Grid2x2,
   Moon,
-  MousePointer2,
   Palette,
   RotateCcw,
   Rows2,
   Rows4,
   Search,
+  Settings,
   Sparkles,
   Square,
   Star,
@@ -23,7 +23,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { LayoutMode } from "../types/jdir";
-import type { DragStyle } from "../utils/dragDrop";
+import { hintFor, useShortcutBindings } from "../utils/shortcuts";
 import { JDirBrand3DIcon } from "./GraphicIcons";
 
 interface TopMenuBarProps {
@@ -38,8 +38,7 @@ interface TopMenuBarProps {
   onToggleColorStart: () => void;
   showHidden: boolean;
   onToggleShowHidden: () => void;
-  dragStyle: DragStyle;
-  onToggleDragStyle: () => void;
+  onOpenSettings: () => void;
   zoomPct: number;
   onChangeZoom: (pct: number) => void;
   magnifierActive: boolean;
@@ -82,8 +81,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onToggleColorStart,
   showHidden,
   onToggleShowHidden,
-  dragStyle,
-  onToggleDragStyle,
+  onOpenSettings,
   zoomPct,
   onChangeZoom,
   magnifierActive,
@@ -98,6 +96,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onOpenExportModal,
   onOpenUpdateModal,
 }) => {
+  useShortcutBindings();
   const treeModeLabel =
     treeMode === 1 ? "통합 트리(좌측)" : treeMode === 0 ? "패널별 트리(1~4)" : "트리 숨김";
 
@@ -166,25 +165,33 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               <span>{updateAvailable ? `업데이트 (${latestVersion})` : "업데이트"}</span>
               {updateAvailable && <span className="update-dot-badge" />}
             </button>
+
+            <button
+              type="button"
+              className="menu-btn settings-gear-btn"
+              onClick={onOpenSettings}
+              title={`설정 — 단축키 변경, 드래그 방식, 아이콘 (${hintFor("openSettings")})`}
+            >
+              <Settings size={13} />
+              <span>설정</span>
+            </button>
           </nav>
         </div>
 
-        <div className="menubar-top-info">
-          <span className="shortcut-hint-item">
-            <kbd>F2</kbd> 이름변경
-          </span>
-          <span className="shortcut-hint-sep">·</span>
-          <span className="shortcut-hint-item">
-            <kbd>F6</kbd> 패널전송
-          </span>
-          <span className="shortcut-hint-sep">·</span>
-          <span className="shortcut-hint-item">
-            <kbd>F7</kbd> 새폴더
-          </span>
-          <span className="shortcut-hint-sep">·</span>
-          <span className="shortcut-hint-item">
-            <kbd>Alt+1~4</kbd> 패널전환
-          </span>
+        <div className="menubar-top-info" title="단축키는 ⚙ 설정에서 바꿀 수 있습니다">
+          {[
+            ["rename", "이름변경"],
+            ["sendToNextPane", "패널전송"],
+            ["newFolder", "새폴더"],
+            ["closeTab", "탭닫기"],
+          ].map(([id, label], i) => (
+            <React.Fragment key={id}>
+              {i > 0 && <span className="shortcut-hint-sep">·</span>}
+              <span className="shortcut-hint-item">
+                <kbd>{hintFor(id).split(", ")[0]}</kbd> {label}
+              </span>
+            </React.Fragment>
+          ))}
         </div>
       </div>
 
@@ -230,20 +237,6 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           >
             {showHidden ? <Eye size={13} /> : <EyeOff size={13} />}
             <span>숨김항목</span>
-          </button>
-
-          <button
-            type="button"
-            className={`toggle-pill ${dragStyle === "explorer" ? "active" : ""}`}
-            onClick={onToggleDragStyle}
-            title={
-              dragStyle === "explorer"
-                ? "드래그 기본 동작: 탐색기 방식 — 같은 드라이브는 이동, 다른 드라이브는 복사 (Ctrl 복사 · Shift 이동). 클릭하면 '항상 복사'로 바뀝니다."
-                : "드래그 기본 동작: 항상 복사 (Shift 이동). 클릭하면 '탐색기 방식'으로 바뀝니다."
-            }
-          >
-            <MousePointer2 size={13} />
-            <span>{dragStyle === "explorer" ? "드래그: 탐색기식" : "드래그: 항상 복사"}</span>
           </button>
 
           <div className="zoom-control-pill" title="화면 배율 및 돋보기(Lupe)">

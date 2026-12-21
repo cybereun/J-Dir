@@ -7,7 +7,7 @@
 **Windows를 위한 고성능 4분할(Quad-Pane) 전문가용 파일 탐색기**
 
 [![Developer](https://img.shields.io/badge/Developer-Lebi__Cybereun-2563eb?style=for-the-badge&logo=github&logoColor=white)](https://github.com/cybereun)
-[![Release](https://img.shields.io/badge/Release-v1.2.9-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/cybereun/J-Dir/releases)
 [![Tech Stack](https://img.shields.io/badge/Built%20With-Tauri%20v2%20%7C%20Rust%20%7C%20React%2019-f59e0b?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/cybereun/J-Dir)
 
@@ -80,6 +80,13 @@
 - **편의 기능**: 결과 목록·미리보기 경계선 드래그 조절, 사이드바 ↔ 팝업 창 전환 시 검색 상태 유지, [폴더에서 보기]로 J-Dir 패널에서 해당 파일 선택(Shift+클릭: Windows 탐색기).
 
 ---
+
+## v1.3.0 변경 사항
+- **⚙ 설정 창 추가** (상단 메뉴 "설정" 또는 Ctrl+,): 일반(드래그 방식) · 단축키 · 표시(아이콘) 탭. 도구 막대의 "드래그: 탐색기식/항상 복사" 토글은 설정 → 일반으로 옮겼습니다.
+- **단축키를 직접 바꿀 수 있습니다**: 칸을 누르고 원하는 키를 누르면 끝. 동작마다 2개까지, 이미 쓰는 키는 옮길지 묻고, Alt+F4 같은 Windows 키는 막습니다. "전체 기본값"으로 언제든 되돌릴 수 있습니다. 한글 입력 상태에서도 Ctrl+글자 단축키가 동작합니다.
+- **Ctrl+W = 현재 탭 닫기, Ctrl+Shift+T = 닫은 탭 다시 열기, Ctrl+Tab / Ctrl+Shift+Tab = 탭 전환** (마지막 탭은 닫히지 않습니다)
+- **바로 가기(.lnk)가 폴더를 가리키면 탐색기 대신 그 패널 안에서 열립니다.** 우클릭 → "바로 가기 대상 위치 열기"도 추가.
+- **파일 아이콘이 탐색기와 같아졌습니다**: 한글·PDF·파워포인트·워드 등 설치된 프로그램의 아이콘으로 표시되고, exe·바로 가기는 각자의 아이콘을 보여 줍니다. 설정 → 표시에서 J-Dir 기본 아이콘으로 바꿀 수 있습니다.
 
 ## v1.2.9 변경 사항
 - **Enter로 선택한 파일을 모두 엽니다**: 여러 파일을 드래그/Ctrl 선택한 뒤 Enter를 누르면 선택한 파일이 전부 열립니다(우클릭 메뉴 "선택한 N개 열기"도 동일). 폴더가 섞여 있으면 폴더는 건너뛰고, 16개 이상이면 확인을 먼저 묻습니다.

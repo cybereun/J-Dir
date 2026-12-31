@@ -14,6 +14,7 @@ pub mod sysicon;
 pub mod shellmenu;
 pub mod thumbnail;
 pub mod compare;
+pub mod magnifier;
 pub mod updater;
 pub mod win_state;
 pub mod zipview;
@@ -162,6 +163,14 @@ fn cmd_resolve_shortcut(path: String) -> Result<Option<shortcut::ShortcutTarget>
 #[tauri::command(async)]
 fn cmd_file_icons(items: Vec<sysicon::IconRequest>, large: bool) -> Vec<Option<sysicon::IconImage>> {
     sysicon::file_icons(items, large)
+}
+
+/// Turn the mouse-following magnifier lens on/off and set its zoom (×100) and diameter (DIP).
+#[tauri::command(async)]
+fn cmd_magnifier(window: tauri::Window, on: bool, zoom: u32, size: u32) -> Result<bool, String> {
+    magnifier::configure(zoom, size);
+    let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    magnifier::set_enabled(owner, on)
 }
 
 /// Compare two folders by name (files: size + modified time, folders: recursively).
@@ -633,6 +642,7 @@ pub fn run() {
             cmd_file_icons,
             cmd_shell_menu,
             cmd_compare_dirs,
+            cmd_magnifier,
             cmd_sync_plan,
             cmd_open_in_explorer,
             cmd_open_in_terminal,

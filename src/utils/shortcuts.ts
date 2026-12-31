@@ -50,6 +50,10 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   { id: "compareFolders", label: "옆 패널과 폴더 비교", group: "파일", scope: "app", defaults: ["Ctrl+Shift+D"] },
 
   { id: "search", label: "검색 창 열기", group: "기타", scope: "app", defaults: ["Ctrl+F"] },
+  { id: "zoomIn", label: "화면 크게", group: "보기", scope: "app", defaults: ["Ctrl+="] },
+  { id: "zoomOut", label: "화면 작게", group: "보기", scope: "app", defaults: ["Ctrl+-"] },
+  { id: "zoomReset", label: "화면 배율 100%", group: "보기", scope: "app", defaults: ["Ctrl+0"] },
+  { id: "toggleMagnifier", label: "돋보기 켜기/끄기", group: "보기", scope: "app", defaults: ["Ctrl+Shift+M"] },
   { id: "openSettings", label: "설정 열기", group: "기타", scope: "app", defaults: ["Ctrl+,"] },
 ];
 

@@ -2,5 +2,5 @@
   "identifier": "default",
   "description": "J-Dir desktop permissions",
   "windows": ["main", "preview"],
-  "permissions": ["core:default", "dialog:default"]
+  "permissions": ["core:default", "dialog:default", "core:webview:allow-set-webview-zoom"]
 }

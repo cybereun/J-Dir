@@ -32,6 +32,8 @@ import {
   apiClipboardSetFiles,
   apiCopyItems,
   apiCompareDirs,
+  apiMagnifier,
+  isTauriRuntimeAvailable,
   apiSyncPlan,
   CompareResult,
   apiJobDone,
@@ -215,7 +217,7 @@ function loadSession(): SessionData | null {
       useColorStart: d.useColorStart !== false,
       showHidden: d.showHidden !== false,
       confirmTrash: d.confirmTrash !== false,
-      zoomPct: clampNum(d.zoomPct, 100, 85, 160),
+      zoomPct: clampNum(d.zoomPct, 100, 75, 200),
       sptPct: clampNum(d.sptPct, 17, 12, 35),
       sp0Pct: clampNum(d.sp0Pct, 50, 15, 85),
       sp1Pct: clampNum(d.sp1Pct, 50, 15, 85),
@@ -276,6 +278,17 @@ export const App: React.FC = () => {
   const [confirmTrash, setConfirmTrash] = useState<boolean>(initialSession?.confirmTrash ?? true);
   const [zoomPct, setZoomPct] = useState<number>(initialSession?.zoomPct ?? 100);
   const [magnifierActive, setMagnifierActive] = useState<boolean>(false);
+  const magnifierActiveRef = useRef(false);
+  magnifierActiveRef.current = magnifierActive;
+  const [lens, setLens] = useState<{ zoom: number; size: number }>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("jdir.lens") || "null");
+      if (v && typeof v.zoom === "number" && typeof v.size === "number") return v;
+    } catch {
+      /* ignore */
+    }
+    return { zoom: 200, size: 240 };
+  });
 
   // Q-Dir split ratios (in percentages, mapped from SP0=5000, SP1=5000, SP2=5000, SPT=1617)
   const [sptPct, setSptPct] = useState<number>(initialSession?.sptPct ?? 17);
@@ -1144,6 +1157,10 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && magnifierActiveRef.current) {
+        setMagnifierActive(false);
+        return;
+      }
       if (dialogOpen) return;
       if ((e.target as HTMLElement | null)?.closest?.(".modal-backdrop")) return;
       const tag = (e.target as HTMLElement)?.tagName;
@@ -1189,6 +1206,12 @@ export const App: React.FC = () => {
       } else if (action === "search") {
         e.preventDefault();
         setActiveModal("search");
+      } else if (action === "zoomIn" || action === "zoomOut" || action === "zoomReset") {
+        e.preventDefault();
+        stepZoomRef.current(action === "zoomIn" ? 1 : action === "zoomOut" ? -1 : 0);
+      } else if (action === "toggleMagnifier") {
+        e.preventDefault();
+        setMagnifierActive((v) => !v);
       } else if (action === "openSettings") {
         e.preventDefault();
         setActiveModal("settings");
@@ -1268,6 +1291,45 @@ export const App: React.FC = () => {
   panesRef.current = panes;
   const visiblePanesRef = useRef(visiblePanes);
   visiblePanesRef.current = visiblePanes;
+
+  /* ---------- Screen zoom (WebView zoom: scales text, icons and layout together) ---------- */
+  useEffect(() => {
+    if (!isTauriRuntimeAvailable()) return;
+    getCurrentWebview()
+      .setZoom(zoomPct / 100)
+      .catch((err) => notify(`화면 배율을 바꾸지 못했습니다: ${err}`, true));
+  }, [zoomPct, notify]);
+  const stepZoom = useCallback((dir: 1 | -1 | 0) => {
+    const steps = [75, 85, 90, 100, 110, 125, 140, 150, 175, 200];
+    setZoomPct((z) => {
+      if (dir === 0) return 100;
+      if (dir > 0) return steps.find((s) => s > z) ?? steps[steps.length - 1];
+      return [...steps].reverse().find((s) => s < z) ?? steps[0];
+    });
+  }, []);
+  const stepZoomRef = useRef(stepZoom);
+  stepZoomRef.current = stepZoom;
+
+  /* ---------- Magnifier lens ---------- */
+  useEffect(() => {
+    localStorage.setItem("jdir.lens", JSON.stringify(lens));
+    apiMagnifier(magnifierActive, lens.zoom, lens.size).catch((err) => {
+      if (magnifierActive) {
+        notify(String(err), true);
+        setMagnifierActive(false);
+      }
+    });
+  }, [magnifierActive, lens, notify]);
+  useEffect(() => {
+    if (!magnifierActive) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.altKey) return;
+      e.preventDefault();
+      setLens((l) => ({ ...l, zoom: Math.max(150, Math.min(600, l.zoom + (e.deltaY < 0 ? 50 : -50))) }));
+    };
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onWheel);
+  }, [magnifierActive]);
 
   /* ---------- Folder compare (two panes) ---------- */
   const [compare, setCompare] = useState<{
@@ -1974,7 +2036,6 @@ export const App: React.FC = () => {
   return (
     <div
       className={`jdir-app-root theme-${theme}`}
-      style={{ fontSize: `${zoomPct}%` }}
     >
       <TopMenuBar
         layoutMode={layoutMode}
@@ -2191,9 +2252,9 @@ export const App: React.FC = () => {
       {/* Lupe Magnifier Floating HUD */}
       {magnifierActive && (
         <MagnifierHud
-          zoomPct={zoomPct}
-          selectedEntry={selectedForPreview}
-          onChangeZoom={setZoomPct}
+          zoom={lens.zoom}
+          size={lens.size}
+          onChange={(zoom, size) => setLens({ zoom, size })}
           onClose={() => setMagnifierActive(false)}
         />
       )}

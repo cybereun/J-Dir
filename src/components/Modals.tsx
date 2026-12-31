@@ -528,53 +528,40 @@ export const ExportListModal: React.FC<ExportListModalProps> = ({
 };
 
 interface MagnifierHudProps {
-  zoomPct: number;
-  selectedEntry: FileEntry | null;
-  onChangeZoom: (pct: number) => void;
+  zoom: number; // ×100
+  size: number; // lens diameter (DIP)
+  onChange: (zoom: number, size: number) => void;
   onClose: () => void;
 }
 
-export const MagnifierHud: React.FC<MagnifierHudProps> = ({
-  zoomPct,
-  selectedEntry,
-  onChangeZoom,
-  onClose,
-}) => {
+/** Small control chip while the real magnifier lens is on (the lens itself is a native window). */
+export const MagnifierHud: React.FC<MagnifierHudProps> = ({ zoom, size, onChange, onClose }) => {
+  const zoomSteps = [150, 200, 250, 300, 400, 500, 600];
+  const nextZoom = (dir: 1 | -1) => {
+    const i = zoomSteps.findIndex((z) => z >= zoom);
+    const at = i < 0 ? zoomSteps.length - 1 : i;
+    return zoomSteps[Math.max(0, Math.min(zoomSteps.length - 1, at + dir))];
+  };
   return (
-    <div className="lupe-floating-hud">
-      <div className="lupe-hud-header">
-        <ZoomIn size={14} />
-        <span>Q-Dir 돋보기 (Lupe) — {zoomPct}%</span>
-        <button type="button" className="icon-btn" onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
-      <div className="lupe-slider-row">
-        <input
-          type="range"
-          min={85}
-          max={160}
-          step={5}
-          value={zoomPct}
-          onChange={(e) => onChangeZoom(Number(e.target.value))}
-        />
-        <button
-          type="button"
-          className="mini-ghost-btn"
-          onClick={() => onChangeZoom(100)}
-        >
-          100% 초기화
-        </button>
-      </div>
-      {selectedEntry && (
-        <div className="lupe-focus-inspect">
-          <div className="lupe-big-name">{selectedEntry.name}</div>
-          <div className="lupe-big-detail">
-            {selectedEntry.isDir ? "폴더" : formatBytes(selectedEntry.size)} ·{" "}
-            {selectedEntry.fileType} · {formatDate(selectedEntry.modifiedMs)}
-          </div>
-        </div>
-      )}
+    <div className="lupe-floating-hud" role="status">
+      <ZoomIn size={14} />
+      <span className="lupe-title">돋보기</span>
+      <span className="lupe-group">
+        배율
+        <button type="button" className="lupe-step" onClick={() => onChange(nextZoom(-1), size)} disabled={zoom <= 150} title="배율 낮추기 (Alt+휠)">−</button>
+        <b className="lupe-value">{(zoom / 100).toFixed(1)}×</b>
+        <button type="button" className="lupe-step" onClick={() => onChange(nextZoom(1), size)} disabled={zoom >= 600} title="배율 높이기 (Alt+휠)">+</button>
+      </span>
+      <span className="lupe-group">
+        크기
+        <button type="button" className="lupe-step" onClick={() => onChange(zoom, Math.max(160, size - 40))} disabled={size <= 160} title="렌즈 작게">−</button>
+        <b className="lupe-value">{size}</b>
+        <button type="button" className="lupe-step" onClick={() => onChange(zoom, Math.min(440, size + 40))} disabled={size >= 440} title="렌즈 크게">+</button>
+      </span>
+      <span className="lupe-hint">Alt+휠 배율 · Esc 끄기</span>
+      <button type="button" className="icon-btn" onClick={onClose} title="돋보기 끄기 (Esc)">
+        <X size={13} />
+      </button>
     </div>
   );
 };
@@ -619,7 +606,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <div className="update-brand-meta">
               <h4>J-Dir — The Quad Explorer</h4>
               <p>
-                현재 버전: <strong>v{updateInfo?.currentVersion || "1.4.0"}</strong>
+                현재 버전: <strong>v{updateInfo?.currentVersion || "1.4.1"}</strong>
                 {updateInfo?.latestVersion && (
                   <>
                     {" "}

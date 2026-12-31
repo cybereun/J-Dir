@@ -7,7 +7,7 @@
 **Windows를 위한 고성능 4분할(Quad-Pane) 전문가용 파일 탐색기**
 
 [![Developer](https://img.shields.io/badge/Developer-Lebi__Cybereun-2563eb?style=for-the-badge&logo=github&logoColor=white)](https://github.com/cybereun)
-[![Release](https://img.shields.io/badge/Release-v1.4.0-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.4.1-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/cybereun/J-Dir/releases)
 [![Tech Stack](https://img.shields.io/badge/Built%20With-Tauri%20v2%20%7C%20Rust%20%7C%20React%2019-f59e0b?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/cybereun/J-Dir)
 
@@ -80,6 +80,10 @@
 - **편의 기능**: 결과 목록·미리보기 경계선 드래그 조절, 사이드바 ↔ 팝업 창 전환 시 검색 상태 유지, [폴더에서 보기]로 J-Dir 패널에서 해당 파일 선택(Shift+클릭: Windows 탐색기).
 
 ---
+
+## v1.4.1 변경 사항
+- **화면 배율이 실제로 동작합니다**: 상단 배율(75%~200%)을 바꾸면 글자·아이콘·간격이 함께 커지고 작아집니다(이전에는 바꿔도 화면이 그대로였습니다). 단축키 **Ctrl+=** 크게, **Ctrl+-** 작게, **Ctrl+0** 100%.
+- **진짜 돋보기** (상단 "돋보기" 또는 **Ctrl+Shift+M**): 마우스를 따라다니는 둥근 렌즈가 그 아래 화면을 확대해 보여 줍니다. 클릭은 그대로 통과하고, J-Dir 창 밖에서는 숨습니다. 배율 1.5~6배·렌즈 크기 조절, **Alt+휠**로 배율 변경, **Esc**로 끄기.
 
 ## v1.4.0 변경 사항
 - **Windows 우클릭 메뉴**: **Shift+우클릭**하면 탐색기와 같은 Windows 메뉴(반디집 압축, PDF 변환, 백신 검사, 보내기, 연결 프로그램 등)가 바로 뜹니다. 보통 우클릭 메뉴의 "Windows 메뉴 더 보기…"로도 열 수 있고, 빈 곳에서는 폴더 메뉴(새로 만들기, 터미널 열기 등)가 나옵니다.

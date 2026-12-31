@@ -239,15 +239,15 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             <span>숨김항목</span>
           </button>
 
-          <div className="zoom-control-pill" title="화면 배율 및 돋보기(Lupe)">
+          <div className="zoom-control-pill" title="화면 배율 (Ctrl+= / Ctrl+- / Ctrl+0) 및 돋보기">
             <button
               type="button"
               className={`lupe-btn ${magnifierActive ? "active" : ""}`}
               onClick={onToggleMagnifier}
-              title="Q-Dir 돋보기(Lupe) 플로팅 확대경 켜기/끄기"
+              title="돋보기: 마우스 주변을 확대해 보여 줍니다 (Ctrl+Shift+M, Esc로 끄기)"
             >
               <ZoomIn size={13} />
-              <span>루페</span>
+              <span>돋보기</span>
             </button>
             <select
               aria-label="UI 확대 배율"
@@ -255,12 +255,16 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               onChange={(e) => onChangeZoom(Number(e.target.value))}
               className="zoom-select"
             >
+              <option value={75}>75%</option>
               <option value={85}>85%</option>
-              <option value={95}>95%</option>
+              <option value={90}>90%</option>
               <option value={100}>100%</option>
               <option value={110}>110%</option>
               <option value={125}>125%</option>
               <option value={140}>140%</option>
+              <option value={150}>150%</option>
+              <option value={175}>175%</option>
+              <option value={200}>200%</option>
             </select>
           </div>
 

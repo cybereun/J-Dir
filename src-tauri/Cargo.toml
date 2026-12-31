@@ -1,6 +1,6 @@
 [package]
 name = "j-dir"
-version = "1.4.0"
+version = "1.4.1"
 description = "J-Dir — The Quad Explorer for Windows"
 authors = ["J-Dir"]
 edition = "2021"
@@ -46,6 +46,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_LibraryLoader",
     "Win32_Graphics_Gdi",
+    "Win32_UI_Magnification",
+    "Win32_UI_HiDpi",
 ] }
 notify = "6"
 encoding_rs = "0.8.42"

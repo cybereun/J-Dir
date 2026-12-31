@@ -310,6 +310,12 @@ export async function apiResolveShortcut(path: string): Promise<ShortcutTarget |
   return invoke<ShortcutTarget | null>("cmd_resolve_shortcut", { path });
 }
 
+/** Mouse-following magnifier lens (zoom ×100, diameter in DIP). Resolves to whether it is on. */
+export async function apiMagnifier(on: boolean, zoom: number, size: number): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("cmd_magnifier", { on, zoom: Math.round(zoom), size: Math.round(size) });
+}
+
 export type CompareStatus = "only" | "newer" | "older" | "differs" | "same" | "conflict";
 
 export interface CompareResult {

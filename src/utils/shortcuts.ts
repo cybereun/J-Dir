@@ -47,6 +47,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   { id: "selectAll", label: "모두 선택", group: "파일", scope: "pane", defaults: ["Ctrl+A"] },
   { id: "properties", label: "속성", group: "파일", scope: "pane", defaults: ["Alt+Enter"] },
   { id: "sendToNextPane", label: "다음 패널로 이동 전송", group: "파일", scope: "app", defaults: ["F6"] },
+  { id: "compareFolders", label: "옆 패널과 폴더 비교", group: "파일", scope: "app", defaults: ["Ctrl+Shift+D"] },
 
   { id: "search", label: "검색 창 열기", group: "기타", scope: "app", defaults: ["Ctrl+F"] },
   { id: "openSettings", label: "설정 열기", group: "기타", scope: "app", defaults: ["Ctrl+,"] },

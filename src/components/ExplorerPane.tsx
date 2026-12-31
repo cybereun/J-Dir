@@ -20,6 +20,9 @@ import {
   FolderPlus,
   FolderTree,
   Grid,
+  GitCompareArrows,
+  Image as ImageIcon,
+  MonitorCog,
   LayoutGrid,
   LayoutList,
   List,
@@ -51,6 +54,8 @@ import {
   apiOpenInTerminal,
   apiOpenItem,
   apiResolveShortcut,
+  apiShellMenu,
+  CompareStatus,
   apiRenameItem,
   isTauriRuntimeAvailable,
 } from "../services/tauriApi";
@@ -76,6 +81,10 @@ import { DirectoryTree } from "./DirectoryTree";
 import { useMarqueeSelection } from "./useMarqueeSelection";
 import { actionFor, hintFor, useShortcutBindings } from "../utils/shortcuts";
 import { ExtensionFilterMenu } from "./ExtensionFilterMenu";
+import { AddressInput, CrumbMenu } from "./AddressInput";
+import { BulkRenameModal } from "./BulkRenameModal";
+import { TabDropTarget, useTabDrag } from "./useTabDrag";
+import { ThumbImage, setThumbSize, useThumbSize } from "./ThumbImage";
 import {
   Drive3DIcon,
   EntryGraphic3DIcon,
@@ -106,6 +115,20 @@ interface ExplorerPaneProps {
   onAddTab: (paneIndex: number, initialPath?: string) => void;
   onCloseTab: (paneIndex: number, tabId: string) => void;
   onSelectTab: (paneIndex: number, tabId: string) => void;
+  onMoveTab: (fromPane: number, tabId: string, to: TabDropTarget) => void;
+  compareView: {
+    otherIndex: number;
+    marks: Record<string, CompareStatus> | null;
+    stale: boolean;
+    onlyDiff: boolean;
+    busy: boolean;
+    truncated: boolean;
+  } | null;
+  onCompareStart: (paneIndex: number) => void;
+  onCompareSync: (paneIndex: number) => void;
+  onCompareRefresh: () => void;
+  onCompareOnlyDiff: (v: boolean) => void;
+  onCompareClose: () => void;
   onUpdatePane: (paneIndex: number, patch: Partial<PaneState>) => void;
   onSelectForPreview: (entry: FileEntry | null) => void;
   onCopySelectionToClipboard: (paneIndex: number, mode: "copy" | "cut", paths: string[]) => void;
@@ -133,6 +156,15 @@ function renderEntryIcon(entry: FileEntry, _color?: string, size = 16) {
   return <EntryGraphic3DIcon entry={entry} size={size} />;
 }
 
+const CMP_LABEL: Record<CompareStatus, string> = {
+  only: "여기만",
+  newer: "더 최신",
+  older: "더 오래됨",
+  differs: "다름",
+  same: "같음",
+  conflict: "파일↔폴더",
+};
+
 type ColKey = "name" | "size" | "type" | "date";
 const DEFAULT_COL_WIDTHS: Record<ColKey, number> = { name: 260, size: 90, type: 110, date: 140 };
 const MIN_COL_WIDTH = 40;
@@ -158,6 +190,13 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
   onAddTab,
   onCloseTab,
   onSelectTab,
+  onMoveTab,
+  compareView,
+  onCompareStart,
+  onCompareSync,
+  onCompareRefresh,
+  onCompareOnlyDiff,
+  onCompareClose,
   onUpdatePane,
   onSelectForPreview,
   onCopySelectionToClipboard,
@@ -175,7 +214,11 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
   onEntriesLoaded,
   onNotify,
 }) => {
-  useShortcutBindings(); // re-render labels when shortcuts are changed in Settings
+  useShortcutBindings();
+  const thumbSize = useThumbSize();
+  const tabDrag = useTabDrag(pane.index, onMoveTab);
+  const tabHoverTimer = useRef<number | null>(null);
+  const [bulkRenaming, setBulkRenaming] = useState(false); // re-render labels when shortcuts are changed in Settings
   const activeTab = useMemo(
     () => pane.tabs.find((t) => t.id === pane.activeTabId) || pane.tabs[0],
     [pane.tabs, pane.activeTabId]
@@ -355,10 +398,22 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
     };
   }, []);
 
+  const compareMarks = compareView && !compareView.stale ? compareView.marks : null;
+  const compareOnlyDiff = !!compareMarks && !!compareView?.onlyDiff;
   const visibleEntries = useMemo(() => {
-    const filtered = filterEntries(entries, pane.includeFilter, pane.negativeFilter);
+    let filtered = filterEntries(entries, pane.includeFilter, pane.negativeFilter);
+    if (compareOnlyDiff && compareMarks) {
+      filtered = filtered.filter((e) => (compareMarks[e.name.toLowerCase()] ?? "only") !== "same");
+    }
     return sortEntries(filtered, pane.sortField, pane.sortAsc, pane.folderSizes);
-  }, [entries, pane.includeFilter, pane.negativeFilter, pane.sortField, pane.sortAsc, pane.folderSizes]);
+  }, [entries, pane.includeFilter, pane.negativeFilter, pane.sortField, pane.sortAsc, pane.folderSizes, compareOnlyDiff, compareMarks]);
+  const cmpOf = (e: FileEntry): CompareStatus | null =>
+    compareMarks ? compareMarks[e.name.toLowerCase()] ?? "only" : null;
+  const compareCounts = useMemo(() => {
+    const c: Record<CompareStatus, number> = { only: 0, newer: 0, older: 0, differs: 0, same: 0, conflict: 0 };
+    if (compareMarks) for (const e of entries) c[compareMarks[e.name.toLowerCase()] ?? "only"]++;
+    return c;
+  }, [entries, compareMarks]);
 
   const visiblePaths = useMemo(() => visibleEntries.map((e) => e.path), [visibleEntries]);
   const marquee = useMarqueeSelection({
@@ -531,12 +586,24 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
     onNavigate(pane.index, getDriveRoot(currentPath), true);
   };
 
-  const handleAddressSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddressEditing(false);
-    const trimmed = addressInput.trim();
-    if (trimmed) {
-      onNavigate(pane.index, trimmed, true);
+  /** Windows' own right-click menu: for the selection (when `entry` is in it), for `entry`, or
+   * for the folder background when `entry` is null. */
+  const openShellMenu = async (entry: FileEntry | null, extended: boolean) => {
+    const paths = !entry
+      ? []
+      : pane.selectedPaths.includes(entry.path)
+        ? pane.selectedPaths
+        : [entry.path];
+    try {
+      const r = await apiShellMenu(paths, currentPath, extended);
+      if (!r.chosen) return;
+      if (r.handledByApp && r.verb === "rename" && entry) {
+        startRename(entry);
+        return;
+      }
+      window.setTimeout(() => loadDir(), 400);
+    } catch (err) {
+      onNotify(`Windows 메뉴를 열지 못했습니다: ${err}`, true);
     }
   };
 
@@ -715,6 +782,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
     };
 
     const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.(".modal-backdrop")) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (renamingRef.current) return;
@@ -747,6 +815,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             break;
           case "rename":
             if (selectedEntries.length === 1) startRename(selectedEntries[0]);
+            else if (selectedEntries.length > 1) setBulkRenaming(true);
             break;
           case "refresh":
             loadDir();
@@ -885,12 +954,40 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           #{pane.index + 1}
         </span>
 
-        <div className="pane-tabs-scroll">
-          {pane.tabs.map((tab) => (
+        <div className="pane-tabs-scroll" data-tabbar-pane={pane.index}>
+          {pane.tabs.map((tab) => {
+            const drop = dropHandlers(tab.path, `tab:${tab.id}`);
+            const clearHover = () => {
+              if (tabHoverTimer.current !== null) window.clearTimeout(tabHoverTimer.current);
+              tabHoverTimer.current = null;
+            };
+            return (
             <div
               key={tab.id}
-              className={`pane-tab ${tab.id === activeTab?.id ? "active" : ""}`}
-              onClick={() => onSelectTab(pane.index, tab.id)}
+              data-tab-id={tab.id}
+              className={`pane-tab ${tab.id === activeTab?.id ? "active" : ""} ${hoverClass(`tab:${tab.id}`)}`}
+              {...drop}
+              onDragEnter={() => {
+                // Hold a dragged file over a tab to switch to it (like Explorer's spring-loading).
+                if (tab.id === activeTab?.id || tabHoverTimer.current !== null) return;
+                tabHoverTimer.current = window.setTimeout(() => {
+                  tabHoverTimer.current = null;
+                  onSelectTab(pane.index, tab.id);
+                }, 650);
+              }}
+              onDragLeave={(e) => {
+                clearHover();
+                drop.onDragLeave(e);
+              }}
+              onDrop={(e) => {
+                clearHover();
+                drop.onDrop(e);
+              }}
+              onMouseDown={(e) => tabDrag.onTabMouseDown(e, tab.id)}
+              onClick={() => {
+                if (tabDrag.consumeClick()) return;
+                onSelectTab(pane.index, tab.id);
+              }}
               onAuxClick={(e) => {
                 if (e.button === 1 && pane.tabs.length > 1) {
                   onCloseTab(pane.index, tab.id);
@@ -914,7 +1011,8 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 </button>
               )}
             </div>
-          ))}
+            );
+          })}
           <button
             type="button"
             className="tab-add-btn"
@@ -926,6 +1024,14 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
         </div>
 
         <div className="pane-quick-tools">
+          <button
+            type="button"
+            className={`pane-tool-btn ${compareView ? "active" : ""}`}
+            onClick={() => onCompareStart(pane.index)}
+            title={compareView ? "폴더 비교 끝내기" : `옆 패널과 폴더 비교 (${hintFor("compareFolders")})`}
+          >
+            <GitCompareArrows size={13} />
+          </button>
           <button
             type="button"
             className="pane-tool-btn"
@@ -1050,16 +1156,15 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
         {/* Address / Breadcrumb Bar */}
         <div className="address-bar-container">
           {addressEditing ? (
-            <form onSubmit={handleAddressSubmit} className="address-edit-form">
-              <input
-                type="text"
-                className="address-input"
-                value={addressInput}
-                onChange={(e) => setAddressInput(e.target.value)}
-                onBlur={() => setAddressEditing(false)}
-                autoFocus
-              />
-            </form>
+            <AddressInput
+              initial={addressInput}
+              showHidden={showHidden}
+              onCancel={() => setAddressEditing(false)}
+              onSubmit={(path) => {
+                setAddressEditing(false);
+                if (path) onNavigate(pane.index, path, true);
+              }}
+            />
           ) : (
             <div
               className="breadcrumb-bar"
@@ -1071,7 +1176,6 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
             >
               {pathSegments.map((seg, i) => (
                 <React.Fragment key={seg.fullPath}>
-                  {i > 0 && <span className="crumb-sep">›</span>}
                   <button
                     type="button"
                     className={`crumb-btn ${hoverClass("crumb:" + seg.fullPath)}`}
@@ -1083,6 +1187,12 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                   >
                     {seg.label}
                   </button>
+                  <CrumbMenu
+                    dir={seg.fullPath}
+                    current={pathSegments[i + 1]?.label ?? null}
+                    showHidden={showHidden}
+                    onNavigate={(path) => onNavigate(pane.index, path, true)}
+                  />
                 </React.Fragment>
               ))}
               <Edit3 size={11} className="address-edit-hint" />
@@ -1153,6 +1263,11 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 mode: "large-icons",
                 title: "큰 아이콘 / 썸네일",
                 icon: <LayoutGrid size={13} />,
+              },
+              {
+                mode: "thumbnails",
+                title: "썸네일 보기 (Ctrl+마우스 휠로 크기 조절)",
+                icon: <ImageIcon size={13} />,
               },
               { mode: "small-icons", title: "작은 아이콘", icon: <Grid size={13} /> },
               { mode: "tiles", title: "타일 보기", icon: <LayoutList size={13} /> },
@@ -1247,6 +1362,56 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           </div>
         )}
 
+        {compareView && (
+          <div className={`compare-banner ${compareView.stale ? "stale" : ""}`}>
+            <GitCompareArrows size={13} />
+            {compareView.stale ? (
+              <span className="compare-text">비교한 폴더에서 벗어났습니다.</span>
+            ) : compareView.busy && !compareMarks ? (
+              <span className="compare-text">#{compareView.otherIndex + 1}과 비교하는 중…</span>
+            ) : (
+              <span className="compare-text">
+                #{compareView.otherIndex + 1}과 비교:
+                {compareCounts.only > 0 && <b className="cmp-t-only"> 여기만 {compareCounts.only}</b>}
+                {compareCounts.newer > 0 && <b className="cmp-t-newer"> 더 최신 {compareCounts.newer}</b>}
+                {compareCounts.older > 0 && <b className="cmp-t-older"> 더 오래됨 {compareCounts.older}</b>}
+                {compareCounts.differs > 0 && <b className="cmp-t-differs"> 다름 {compareCounts.differs}</b>}
+                {compareCounts.conflict > 0 && <b className="cmp-t-differs"> 파일↔폴더 {compareCounts.conflict}</b>}
+                <span className="cmp-t-same"> 같음 {compareCounts.same}</span>
+                {compareView.truncated && <span className="cmp-t-same"> (일부만 확인)</span>}
+              </span>
+            )}
+            <span className="compare-actions">
+              {!compareView.stale && (
+                <>
+                  <label className="compare-check">
+                    <input
+                      type="checkbox"
+                      checked={compareView.onlyDiff}
+                      onChange={(e) => onCompareOnlyDiff(e.target.checked)}
+                    />
+                    다른 것만
+                  </label>
+                  <button
+                    type="button"
+                    className="compare-btn primary"
+                    disabled={compareView.busy || compareCounts.only + compareCounts.newer + compareCounts.differs === 0}
+                    onClick={() => onCompareSync(pane.index)}
+                    title={`여기에만 있거나 더 최신인 파일을 #${compareView.otherIndex + 1}로 복사 (선택한 항목이 있으면 그 안에서만)`}
+                  >
+                    #{compareView.otherIndex + 1}로 복사 →
+                  </button>
+                </>
+              )}
+              <button type="button" className="compare-btn" onClick={onCompareRefresh} disabled={compareView.busy}>
+                {compareView.stale ? "여기서 다시 비교" : "다시 비교"}
+              </button>
+              <button type="button" className="compare-btn" onClick={onCompareClose} title="비교 끝내기">
+                <X size={12} />
+              </button>
+            </span>
+          </div>
+        )}
         <div
           className="pane-filelist-container"
           ref={listRef}
@@ -1258,7 +1423,16 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           onContextMenu={(e) => {
             e.preventDefault();
             onFocusPane(pane.index);
+            if (e.shiftKey) {
+              setContextMenu(null);
+              void openShellMenu(null, true);
+              return;
+            }
             setContextMenu({ x: e.clientX, y: e.clientY, entry: null });
+          }}
+          onWheel={(e) => {
+            if (pane.viewMode !== "thumbnails" || !e.ctrlKey) return;
+            setThumbSize(thumbSize + (e.deltaY < 0 ? 16 : -16));
           }}
         >
           {errorMsg ? (
@@ -1373,7 +1547,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                       onMouseDown={(e) => !isRenaming && handleRowMouseDown(e, entry)}
                       onDragEnd={endDrag}
                       {...(entry.isDir ? dropHandlers(entry.path, entry.path) : {})}
-                      className={`file-row ${isSelected ? "selected" : ""} ${
+                      className={`file-row ${cmpOf(entry) ? `cmp-${cmpOf(entry)}` : ""} ${isSelected ? "selected" : ""} ${
                         entry.isHidden ? "hidden-entry" : ""
                       } ${entry.isDir ? hoverClass(entry.path) : ""}`}
                       onClick={(e) => handleItemClick(e, entry, idx)}
@@ -1386,6 +1560,11 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                           onUpdatePane(pane.index, { selectedPaths: [entry.path] });
                         }
                         onSelectForPreview(entry);
+                        if (e.shiftKey) {
+                          setContextMenu(null);
+                          void openShellMenu(entry, true);
+                          return;
+                        }
                         setContextMenu({ x: e.clientX, y: e.clientY, entry });
                       }}
                     >
@@ -1417,6 +1596,9 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                             {entry.name}
                           </span>
                         )}
+                        {cmpOf(entry) && cmpOf(entry) !== "same" && (
+                          <span className={`cmp-badge cmp-badge-${cmpOf(entry)}`}>{CMP_LABEL[cmpOf(entry)!]}</span>
+                        )}
                       </td>
                       <td className="cell-size">
                         {entry.isDir
@@ -1433,14 +1615,23 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
               </tbody>
             </table>
           ) : (
-            <div className={`file-grid-view mode-${pane.viewMode}`}>
+            <div
+              className={`file-grid-view mode-${pane.viewMode}`}
+              style={
+                pane.viewMode === "thumbnails"
+                  ? ({ "--thumb-size": `${thumbSize}px` } as React.CSSProperties)
+                  : undefined
+              }
+            >
               {parentPath && (
                 <div
                   className={`file-card parent-card ${hoverClass("__up__")}`}
                   {...dropHandlers(parentPath, "__up__")}
                   onDoubleClick={handleGoUp}
                 >
-                  <ParentFolder3DIcon size={pane.viewMode === "large-icons" ? 32 : 20} />
+                  <ParentFolder3DIcon
+                    size={pane.viewMode === "thumbnails" ? Math.min(64, thumbSize) : pane.viewMode === "large-icons" ? 32 : 20}
+                  />
                   <span className="card-name">[..] 상위 폴더</span>
                 </div>
               )}
@@ -1461,7 +1652,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                     onMouseDown={(e) => handleRowMouseDown(e, entry)}
                     onDragEnd={endDrag}
                     {...(entry.isDir ? dropHandlers(entry.path, entry.path) : {})}
-                    className={`file-card ${isSelected ? "selected" : ""} ${
+                    className={`file-card ${cmpOf(entry) ? `cmp-${cmpOf(entry)}` : ""} ${isSelected ? "selected" : ""} ${
                       entry.isDir ? hoverClass(entry.path) : ""
                     }`}
                     onClick={(e) => handleItemClick(e, entry, idx)}
@@ -1474,17 +1665,23 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                         onUpdatePane(pane.index, { selectedPaths: [entry.path] });
                       }
                       onSelectForPreview(entry);
+                      if (e.shiftKey) {
+                        setContextMenu(null);
+                        void openShellMenu(entry, true);
+                        return;
+                      }
                       setContextMenu({ x: e.clientX, y: e.clientY, entry });
                     }}
                   >
-                    {renderEntryIcon(
-                      entry,
-                      color,
-                      pane.viewMode === "large-icons" ? 34 : 20
+                    {pane.viewMode === "thumbnails" ? (
+                      <ThumbImage entry={entry} size={thumbSize} />
+                    ) : (
+                      renderEntryIcon(entry, color, pane.viewMode === "large-icons" ? 34 : 20)
                     )}
                     <div className="card-meta">
                       <span
                         className="card-name"
+                        title={entry.name}
                         style={{ color, fontWeight: isBold ? 600 : 400 }}
                       >
                         {entry.name}
@@ -1676,6 +1873,27 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
       </footer>
 
       {/* Context Menu */}
+      {bulkRenaming && selectedEntries.length > 1 && (
+        <BulkRenameModal
+          entries={selectedEntries}
+          allNames={entries.map((e) => e.name)}
+          folderName={currentPath.split(/[\\/]/).filter(Boolean).pop() || ""}
+          onClose={() => setBulkRenaming(false)}
+          onDone={(pairs, failed, firstError) => {
+            setBulkRenaming(false);
+            if (pairs.length > 0) {
+              onRecordUndo({ label: `일괄 이름 변경 (${pairs.length}개)`, kind: "move-back", pairs });
+              onUpdatePane(pane.index, { selectedPaths: pairs.map((p) => p.to) });
+            }
+            if (failed > 0) {
+              onNotify(`${pairs.length}개 바꿈, ${failed}개 실패 — ${firstError ?? ""}`, true);
+            } else {
+              onNotify(`${pairs.length}개 이름을 바꿨습니다. (Ctrl+Z로 되돌리기)`);
+            }
+            loadDir();
+          }}
+        />
+      )}
       {contextMenu && (
         <div
           className="context-menu-popup"
@@ -1744,12 +1962,20 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 type="button"
                 className="ctx-item"
                 onClick={() => {
-                  startRename(contextMenu.entry!);
+                  if (selectedEntries.length > 1 && selectedEntries.some((it) => it.path === contextMenu.entry!.path)) {
+                    setBulkRenaming(true);
+                  } else {
+                    startRename(contextMenu.entry!);
+                  }
                   setContextMenu(null);
                 }}
               >
                 <Edit3 size={13} />
-                <span>이름 바꾸기 ({hintFor("rename")})</span>
+                <span>
+                  {selectedEntries.length > 1 && selectedEntries.some((it) => it.path === contextMenu.entry!.path)
+                    ? `일괄 이름 바꾸기 · ${selectedEntries.length}개 (${hintFor("rename")})`
+                    : `이름 바꾸기 (${hintFor("rename")})`}
+                </span>
               </button>
               <div className="ctx-divider" />
             </>
@@ -1820,6 +2046,18 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           >
             <Calculator size={13} />
             <span>폴더 용량 계산 (fld_size)</span>
+          </button>
+          <button
+            type="button"
+            className="ctx-item"
+            onClick={() => {
+              const entry = contextMenu.entry;
+              setContextMenu(null);
+              void openShellMenu(entry, false);
+            }}
+          >
+            <MonitorCog size={13} />
+            <span>Windows 메뉴 더 보기… (Shift+우클릭)</span>
           </button>
           <button
             type="button"

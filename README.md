@@ -7,7 +7,7 @@
 **Windows를 위한 고성능 4분할(Quad-Pane) 전문가용 파일 탐색기**
 
 [![Developer](https://img.shields.io/badge/Developer-Lebi__Cybereun-2563eb?style=for-the-badge&logo=github&logoColor=white)](https://github.com/cybereun)
-[![Release](https://img.shields.io/badge/Release-v1.3.0-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.4.0-10b981?style=for-the-badge&logo=github)](https://github.com/cybereun/J-Dir/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/cybereun/J-Dir/releases)
 [![Tech Stack](https://img.shields.io/badge/Built%20With-Tauri%20v2%20%7C%20Rust%20%7C%20React%2019-f59e0b?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/cybereun/J-Dir)
 
@@ -80,6 +80,14 @@
 - **편의 기능**: 결과 목록·미리보기 경계선 드래그 조절, 사이드바 ↔ 팝업 창 전환 시 검색 상태 유지, [폴더에서 보기]로 J-Dir 패널에서 해당 파일 선택(Shift+클릭: Windows 탐색기).
 
 ---
+
+## v1.4.0 변경 사항
+- **Windows 우클릭 메뉴**: **Shift+우클릭**하면 탐색기와 같은 Windows 메뉴(반디집 압축, PDF 변환, 백신 검사, 보내기, 연결 프로그램 등)가 바로 뜹니다. 보통 우클릭 메뉴의 "Windows 메뉴 더 보기…"로도 열 수 있고, 빈 곳에서는 폴더 메뉴(새로 만들기, 터미널 열기 등)가 나옵니다.
+- **썸네일 보기** (보기 버튼 🖼): 탐색기처럼 사진·동영상 첫 장면·프로그램 아이콘을 크게 보여 줍니다. **Ctrl+마우스 휠**로 크기 조절(64~256px). 큰 아이콘·썸네일 보기에서 이름이 양쪽으로 잘리지 않고 두 줄로 보입니다.
+- **폴더 비교** (패널 도구 막대의 비교 버튼 또는 **Ctrl+Shift+D**): 옆 패널과 비교해 "여기만 / 더 최신 / 더 오래됨 / 다름"을 색과 배지로 표시합니다(폴더는 안쪽까지). "다른 것만" 보기, **"#N로 복사 →"** 로 새 파일·더 최신 파일만 맞은편에 복사(맞은편에만 있거나 더 최신인 파일은 그대로).
+- **일괄 이름 바꾸기**: 여러 개 선택 후 **F2**. `{name}`·`{n}`(번호)·`{date}`·`{folder}` 조합, 찾아 바꾸기(정규식), 대소문자·확장자 바꾸기, 미리보기, 겹치는 이름 차단, **Ctrl+Z 한 번으로 전체 되돌리기**. 대소문자만 바꾸는 이름 변경(a.txt → A.txt)도 됩니다.
+- **탭 끌어서 옮기기**: 탭을 끌어 순서를 바꾸거나 다른 패널로 옮깁니다(패널의 마지막 탭은 복사). 파일을 끌고 탭 위에 잠깐 머물면 그 탭으로 바뀌고, 탭 위에 놓으면 그 폴더로 들어갑니다.
+- **주소창 자동 완성**: 경로를 입력하면 하위 폴더를 제안합니다(Tab 완성, ↑↓ 선택). 경로 조각 옆 **▸** 를 누르면 그 폴더의 하위 폴더 목록이 나와 바로 이동할 수 있습니다.
 
 ## v1.3.0 변경 사항
 - **⚙ 설정 창 추가** (상단 메뉴 "설정" 또는 Ctrl+,): 일반(드래그 방식) · 단축키 · 표시(아이콘) 탭. 도구 막대의 "드래그: 탐색기식/항상 복사" 토글은 설정 → 일반으로 옮겼습니다.

@@ -31,6 +31,9 @@ import {
   apiClipboardGetFiles,
   apiClipboardSetFiles,
   apiCopyItems,
+  apiCompareDirs,
+  apiSyncPlan,
+  CompareResult,
   apiJobDone,
   apiOpenItem,
   apiRestoreMoves,
@@ -130,7 +133,7 @@ const ALL_LAYOUTS: LayoutMode[] = [
   "2-horizontal",
   "1-single",
 ];
-const ALL_VIEW_MODES: ViewMode[] = ["details", "large-icons", "small-icons", "list", "tiles"];
+const ALL_VIEW_MODES: ViewMode[] = ["details", "large-icons", "small-icons", "list", "tiles", "thumbnails"];
 const ALL_SORT_FIELDS: SortField[] = ["name", "size", "extension", "modifiedMs", "fileType"];
 
 interface SessionData {
@@ -650,6 +653,51 @@ export const App: React.FC = () => {
     return last.paneIndex;
   }, []);
 
+  /** Drag a tab onto a tab bar: reorder within the pane, or move it to another pane. The last tab
+   * of a pane is copied instead, so no pane is ever left without a tab. */
+  const handleMoveTab = useCallback(
+    (fromPane: number, tabId: string, to: { paneIndex: number; beforeTabId: string | null }) => {
+      setPanes((prev) => {
+        const src = prev[fromPane];
+        const tab = src?.tabs.find((t) => t.id === tabId);
+        if (!tab || !prev[to.paneIndex]) return prev;
+        if (to.beforeTabId === tabId) return prev;
+        const sameTab = fromPane === to.paneIndex;
+        const keepSource = !sameTab && src.tabs.length <= 1;
+        const moved: PaneTab = sameTab || !keepSource ? tab : { ...tab, id: `tab-${to.paneIndex}-${Date.now()}` };
+        const insert = (tabs: PaneTab[]) => {
+          const without = tabs.filter((t) => t.id !== moved.id);
+          const at = to.beforeTabId ? without.findIndex((t) => t.id === to.beforeTabId) : -1;
+          if (at < 0) return [...without, moved];
+          return [...without.slice(0, at), moved, ...without.slice(at)];
+        };
+        return prev.map((p, idx) => {
+          if (idx === to.paneIndex) {
+            return {
+              ...p,
+              tabs: insert(p.tabs),
+              activeTabId: moved.id,
+              selectedPaths: p.activeTabId === moved.id ? p.selectedPaths : [],
+            };
+          }
+          if (idx === fromPane && !keepSource) {
+            const remaining = p.tabs.filter((t) => t.id !== tabId);
+            return {
+              ...p,
+              tabs: remaining,
+              activeTabId:
+                p.activeTabId === tabId ? remaining[remaining.length - 1].id : p.activeTabId,
+              selectedPaths: p.activeTabId === tabId ? [] : p.selectedPaths,
+            };
+          }
+          return p;
+        });
+      });
+      setActiveFocus(to.paneIndex);
+    },
+    []
+  );
+
   const handleSelectTab = useCallback((paneIndex: number, tabId: string) => {
     setPanes((prev) =>
       prev.map((p, idx) =>
@@ -1097,6 +1145,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (dialogOpen) return;
+      if ((e.target as HTMLElement | null)?.closest?.(".modal-backdrop")) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         return;
@@ -1171,6 +1220,9 @@ export const App: React.FC = () => {
           e.preventDefault();
           handleDeletePaths(activeFocus, activePane.selectedPaths, action === "deletePermanent");
         }
+      } else if (action === "compareFolders") {
+        e.preventDefault();
+        compareStartRef.current(activeFocus);
       } else if (action === "sendToNextPane") {
         // Quick move to the next *visible* pane
         if (activePane.selectedPaths.length > 0) {
@@ -1214,6 +1266,152 @@ export const App: React.FC = () => {
   // Watch the folders shown in visible panes and refresh them when they change on disk.
   const panesRef = useRef(panes);
   panesRef.current = panes;
+  const visiblePanesRef = useRef(visiblePanes);
+  visiblePanesRef.current = visiblePanes;
+
+  /* ---------- Folder compare (two panes) ---------- */
+  const [compare, setCompare] = useState<{
+    a: number;
+    b: number;
+    pathA: string;
+    pathB: string;
+    result: CompareResult | null;
+    onlyDiff: boolean;
+    busy: boolean;
+  } | null>(null);
+
+  const panePathOf = useCallback((i: number) => {
+    const p = panesRef.current[i];
+    if (!p) return "";
+    return (p.tabs.find((t) => t.id === p.activeTabId) || p.tabs[0])?.path ?? "";
+  }, []);
+
+  const runCompare = useCallback(
+    async (a: number, b: number, onlyDiff?: boolean) => {
+      const pathA = panePathOf(a);
+      const pathB = panePathOf(b);
+      if (pathA.toLowerCase().replace(/\\+$/, "") === pathB.toLowerCase().replace(/\\+$/, "")) {
+        notify("두 패널이 같은 폴더입니다. 비교할 다른 폴더를 옆 패널에 여세요.", true);
+        return;
+      }
+      setCompare((prev) => ({
+        a, b, pathA, pathB,
+        result: prev && prev.a === a && prev.b === b ? prev.result : null,
+        onlyDiff: onlyDiff ?? prev?.onlyDiff ?? false,
+        busy: true,
+      }));
+      try {
+        const result = await apiCompareDirs(pathA, pathB);
+        setCompare((prev) => (prev && prev.a === a && prev.b === b ? { ...prev, result, busy: false } : prev));
+        const diff = (m: Record<string, string>) => Object.values(m).filter((v) => v !== "same").length;
+        const d = diff(result.left) + Object.values(result.right).filter((v) => v === "only").length;
+        notify(
+          d === 0
+            ? `#${a + 1}과 #${b + 1} 폴더 내용이 같습니다.`
+            : `비교 완료: #${a + 1} ↔ #${b + 1} · 다른 항목 ${d}개${result.truncated ? " (폴더가 커서 일부만 확인)" : ""}`
+        );
+      } catch (err) {
+        setCompare(null);
+        notify(`폴더를 비교하지 못했습니다: ${err}`, true);
+      }
+    },
+    [notify, panePathOf]
+  );
+
+  /** Start (or stop) comparing pane `from` with the next visible pane. */
+  const handleCompareStart = useCallback(
+    (from: number) => {
+      if (compare && (compare.a === from || compare.b === from)) {
+        setCompare(null);
+        return;
+      }
+      const pos = visiblePanesRef.current.indexOf(from);
+      if (visiblePanesRef.current.length < 2 || pos < 0) {
+        notify("비교할 다른 패널이 화면에 없습니다. 2분할 이상으로 바꿔 주세요.", true);
+        return;
+      }
+      const to = visiblePanesRef.current[(pos + 1) % visiblePanesRef.current.length];
+      void runCompare(Math.min(from, to), Math.max(from, to));
+    },
+    [compare, notify, runCompare]
+  );
+  const compareStartRef = useRef(handleCompareStart);
+  compareStartRef.current = handleCompareStart;
+
+  /** Copy what is missing or newer on pane `from` into the other compared pane. */
+  const handleCompareSync = useCallback(
+    async (from: number) => {
+      if (!compare) return;
+      const to = from === compare.a ? compare.b : compare.a;
+      const src = from === compare.a ? compare.pathA : compare.pathB;
+      const dst = from === compare.a ? compare.pathB : compare.pathA;
+      const sel = panesRef.current[from]?.selectedPaths ?? [];
+      const names = sel.map((p) => (p.split(/[\\/]/).pop() || "").toLowerCase()).filter(Boolean);
+      try {
+        const plan = await apiSyncPlan(src, dst, names);
+        if (plan.length === 0) {
+          notify(`#${to + 1}에 복사할 새 파일이나 더 최신 파일이 없습니다.`);
+          return;
+        }
+        const over = plan.filter((p) => p.overwrite).length;
+        const fresh = plan.length - over;
+        const scope = names.length ? `선택한 ${names.length}개 항목 안에서 ` : "";
+        const ok = window.confirm(
+          `#${from + 1} → #${to + 1}\n${scope}새 항목 ${fresh}개를 복사하고, 더 최신인 파일 ${over}개로 #${to + 1}의 오래된 파일을 덮어씁니다.\n(#${to + 1}에만 있거나 더 최신인 파일은 건드리지 않습니다)\n\n계속할까요?`
+        );
+        if (!ok) return;
+        const groups = new Map<string, { dir: string; overwrite: boolean; sources: string[] }>();
+        for (const it of plan) {
+          const k = `${it.overwrite ? 1 : 0}|${it.destDir}`;
+          if (!groups.has(k)) groups.set(k, { dir: it.destDir, overwrite: it.overwrite, sources: [] });
+          groups.get(k)!.sources.push(it.source);
+        }
+        let done = 0;
+        let failed = 0;
+        let firstError = "";
+        let cancelled = false;
+        const created: string[] = [];
+        await runJob(`동기화 복사 #${from + 1} → #${to + 1}`, async (jobId) => {
+          for (const g of groups.values()) {
+            const r = await apiCopyItems(g.sources, g.dir, g.overwrite ? "overwrite" : "skip", jobId);
+            done += r.succeeded.length;
+            failed += r.failed.length;
+            if (!firstError && r.failed[0]) firstError = r.failed[0].error;
+            if (!g.overwrite) created.push(...(r.pairs ?? []).map((p) => p.to));
+            if (r.cancelled) {
+              cancelled = true;
+              break;
+            }
+          }
+        });
+        if (created.length > 0) {
+          pushUndo({ label: `동기화로 새로 복사한 ${created.length}개`, kind: "trash", paths: created });
+        }
+        setRefreshTrigger((t) => t + 1);
+        if (cancelled) notify(`동기화를 취소했습니다 (${done}개 완료).`, true);
+        else if (failed > 0) notify(`동기화: 성공 ${done}개 / 실패 ${failed}개: ${firstError}`, true);
+        else notify(`동기화 완료: #${to + 1}에 ${done}개 복사 (새 항목 ${fresh} · 덮어쓰기 ${over})`);
+        void runCompare(compare.a, compare.b);
+      } catch (err) {
+        notify(`동기화하지 못했습니다: ${err}`, true);
+      }
+    },
+    [compare, notify, pushUndo, runCompare, runJob]
+  );
+
+  const compareViewFor = (i: number) => {
+    if (!compare || (i !== compare.a && i !== compare.b)) return null;
+    const left = i === compare.a;
+    const myPath = left ? compare.pathA : compare.pathB;
+    return {
+      otherIndex: left ? compare.b : compare.a,
+      marks: compare.result ? (left ? compare.result.left : compare.result.right) : null,
+      stale: panePathOf(i).toLowerCase() !== myPath.toLowerCase(),
+      onlyDiff: compare.onlyDiff,
+      busy: compare.busy,
+      truncated: compare.result?.truncated ?? false,
+    };
+  };
   const watchKey = useMemo(() => {
     const set = new Set<string>();
     panes.forEach((p, i) => {
@@ -1362,6 +1560,13 @@ export const App: React.FC = () => {
       onAddTab={handleAddTab}
       onCloseTab={handleCloseTab}
       onSelectTab={handleSelectTab}
+      onMoveTab={handleMoveTab}
+      compareView={compareViewFor(paneIndex)}
+      onCompareStart={handleCompareStart}
+      onCompareSync={(i) => void handleCompareSync(i)}
+      onCompareRefresh={() => compare && void runCompare(compare.a, compare.b)}
+      onCompareOnlyDiff={(v) => setCompare((c) => (c ? { ...c, onlyDiff: v } : c))}
+      onCompareClose={() => setCompare(null)}
       onUpdatePane={handleUpdatePane}
       onSelectForPreview={setSelectedForPreview}
       onCopySelectionToClipboard={handleCopySelectionToClipboard}

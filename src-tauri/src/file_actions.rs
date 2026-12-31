@@ -630,7 +630,9 @@ pub fn rename_item(path: String, new_name: String) -> Result<String, String> {
         .ok_or_else(|| "상위 폴더를 확인할 수 없습니다.".to_string())?;
     let dst = parent.join(trimmed);
 
-    if dst.exists() && dst != src {
+    // A case-only change (a.txt -> A.TXT) names the same file on NTFS; let it through.
+    let same_file = dst.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
+    if dst.exists() && !same_file {
         return Err(format!("이미 같은 이름의 항목이 존재합니다: {}", trimmed));
     }
 

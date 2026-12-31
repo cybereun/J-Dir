@@ -11,6 +11,9 @@ pub mod qdir_compat;
 pub mod search;
 pub mod shortcut;
 pub mod sysicon;
+pub mod shellmenu;
+pub mod thumbnail;
+pub mod compare;
 pub mod updater;
 pub mod win_state;
 pub mod zipview;
@@ -159,6 +162,31 @@ fn cmd_resolve_shortcut(path: String) -> Result<Option<shortcut::ShortcutTarget>
 #[tauri::command(async)]
 fn cmd_file_icons(items: Vec<sysicon::IconRequest>, large: bool) -> Vec<Option<sysicon::IconImage>> {
     sysicon::file_icons(items, large)
+}
+
+/// Compare two folders by name (files: size + modified time, folders: recursively).
+#[tauri::command(async)]
+fn cmd_compare_dirs(left: String, right: String) -> Result<compare::CompareResult, String> {
+    compare::compare_dirs(&left, &right)
+}
+
+/// Files/folders to copy from `source` into `dest` so `dest` has everything missing or newer.
+#[tauri::command(async)]
+fn cmd_sync_plan(source: String, dest: String, names: Vec<String>) -> Result<Vec<compare::SyncItem>, String> {
+    compare::sync_plan(&source, &dest, &names)
+}
+
+/// Show Windows' own right-click menu for `paths` (or the background of `folder` when empty) at
+/// the mouse cursor, and run the chosen command.
+#[tauri::command(async)]
+fn cmd_shell_menu(
+    window: tauri::Window,
+    paths: Vec<String>,
+    folder: Option<String>,
+    extended: bool,
+) -> Result<shellmenu::ShellMenuResult, String> {
+    let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    shellmenu::show(owner, paths, folder, extended)
 }
 
 #[tauri::command(async)]
@@ -529,6 +557,33 @@ pub fn run() {
         .manage(index::IndexHolder::default())
         .manage(win_state::WindowMemory::default())
         .plugin(tauri_plugin_dialog::init())
+        // http://jdirthumb.localhost/<percent-encoded path>?s=<px> -> Explorer thumbnail (BMP)
+        .register_asynchronous_uri_scheme_protocol("jdirthumb", |_ctx, request, responder| {
+            let uri = request.uri();
+            let path = thumbnail::percent_decode(uri.path().trim_start_matches('/'));
+            let size = uri
+                .query()
+                .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("s=")))
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(128)
+                .clamp(16, 512);
+            thumbnail::enqueue(
+                path,
+                size,
+                Box::new(move |res| {
+                    let resp = match res {
+                        Ok(bytes) => tauri::http::Response::builder()
+                            .header("Content-Type", "image/bmp")
+                            .header("Cache-Control", "max-age=86400")
+                            .body(bytes),
+                        Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()),
+                    };
+                    if let Ok(r) = resp {
+                        responder.respond(r);
+                    }
+                }),
+            );
+        })
         .setup(|app| {
             win_state::restore(app.handle());
             Ok(())
@@ -576,6 +631,9 @@ pub fn run() {
             cmd_open_item,
             cmd_resolve_shortcut,
             cmd_file_icons,
+            cmd_shell_menu,
+            cmd_compare_dirs,
+            cmd_sync_plan,
             cmd_open_in_explorer,
             cmd_open_in_terminal,
             cmd_export_file_list,

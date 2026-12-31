@@ -177,7 +177,7 @@ export type LayoutMode =
   | "2-horizontal"
   | "1-single";
 
-export type ViewMode = "details" | "large-icons" | "small-icons" | "list" | "tiles";
+export type ViewMode = "details" | "large-icons" | "small-icons" | "list" | "tiles" | "thumbnails";
 
 export type SortField = "name" | "size" | "extension" | "modifiedMs" | "fileType";
 

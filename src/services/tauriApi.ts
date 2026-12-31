@@ -310,6 +310,55 @@ export async function apiResolveShortcut(path: string): Promise<ShortcutTarget |
   return invoke<ShortcutTarget | null>("cmd_resolve_shortcut", { path });
 }
 
+export type CompareStatus = "only" | "newer" | "older" | "differs" | "same" | "conflict";
+
+export interface CompareResult {
+  /** lower-cased name -> status */
+  left: Record<string, CompareStatus>;
+  right: Record<string, CompareStatus>;
+  truncated: boolean;
+}
+
+export async function apiCompareDirs(left: string, right: string): Promise<CompareResult> {
+  return invoke<CompareResult>("cmd_compare_dirs", { left, right });
+}
+
+export interface SyncItem {
+  source: string;
+  destDir: string;
+  overwrite: boolean;
+}
+
+/** What to copy from `source` into `dest` (missing or newer only); `names` limits the top level. */
+export async function apiSyncPlan(source: string, dest: string, names: string[]): Promise<SyncItem[]> {
+  return invoke<SyncItem[]>("cmd_sync_plan", { source, dest, names });
+}
+
+export interface ShellMenuResult {
+  verb: string;
+  chosen: boolean;
+  /** J-Dir should run the verb itself (rename = in-place edit). */
+  handledByApp: boolean;
+}
+
+/** Show Windows' own right-click menu at the mouse cursor for `paths`, or for the background of
+ * `folder` when `paths` is empty. Resolves after the chosen command ran (or the menu closed). */
+export async function apiShellMenu(
+  paths: string[],
+  folder: string | null,
+  extended: boolean
+): Promise<ShellMenuResult> {
+  if (!isTauriRuntime()) return { verb: "", chosen: false, handledByApp: false };
+  return invoke<ShellMenuResult>("cmd_shell_menu", { paths, folder, extended });
+}
+
+/** URL of Explorer's thumbnail for `path` (photo/video frame/document preview, else its big icon).
+ * `version` (e.g. modified time) busts the WebView cache when the file changes. */
+export function thumbnailUrl(path: string, px: number, version: number | string): string {
+  if (!isTauriRuntime()) return "";
+  return `${convertFileSrc(path, "jdirthumb")}?s=${px}&v=${version}`;
+}
+
 export interface SystemIconImage {
   w: number;
   h: number;
